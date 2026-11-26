@@ -1,0 +1,49 @@
+{
+  "name": "stickfigure-animation-engine",
+  "version": "1.0.0",
+  "description": "Zero-dependency skeletal animation engine for stick figures: bone hierarchy, clips, state machines, blending, procedural motion, Canvas/SVG renderers and sprite sheets.",
+  "type": "module",
+  "license": "MIT",
+  "author": "StickFigure Animation Ecosystem contributors",
+  "homepage": "https://github.com/GmasterPo/StickFigure-Animation-Engine",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/GmasterPo/StickFigure-Animation-Engine.git"
+  },
+  "keywords": [
+    "stick-figure",
+    "skeletal-animation",
+    "canvas",
+    "svg",
+    "spritesheet",
+    "state-machine",
+    "game-development",
+    "2d",
+    "fighting-game",
+    "animation"
+  ],
+  "main": "./src/index.js",
+  "module": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./bundle": "./dist/stickfigure-engine.mjs"
+  },
+  "files": [
+    "src/",
+    "dist/",
+    "documentation/",
+    "examples/",
+    "README.md",
+    "LICENSE",
+    "ATTRIBUTION.md",
+    "manifest.json"
+  ],
+  "scripts": {
+    "build": "node tools/bundle.mjs && node tools/build-assets.mjs",
+    "test": "node tests/smoke.mjs",
+    "start": "node tools/serve.mjs"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

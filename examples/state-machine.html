@@ -1,0 +1,132 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>StickFigure Engine — State Machine Demo</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0b0e14; color: #e6edf7; font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 16px 20px 4px; }
+  h1 { font-size: 18px; margin: 0 0 4px; }
+  p.lede { margin: 0 0 12px; color: #93a3b8; max-width: 70ch; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; padding: 0 20px 12px; align-items: center; }
+  button { background: #182131; color: #dbe7f5; border: 1px solid #263449; border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer; }
+  button:hover { background: #1f2b3d; }
+  button.active { border-color: #38bdf8; color: #38bdf8; }
+  kbd { background: #111827; border: 1px solid #2b3a52; border-radius: 4px; padding: 1px 5px; font-size: 11px; color: #9fb0c7; }
+  canvas { display: block; margin: 0 20px; background: #0b0e14; border: 1px solid #1c2636; border-radius: 12px; max-width: calc(100% - 40px); }
+  #hud { margin: 12px 20px 24px; display: grid; gap: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12px; color: #9fb0c7; }
+  #hud b { color: #e6edf7; font-weight: 600; }
+</style>
+</head>
+<body>
+<header>
+  <h1>State machine + crossfades</h1>
+  <p class="lede">
+    Five clips loaded from <code>animations/*.json</code>, driven by a declarative state machine.
+    Transitions crossfade over 0.12&nbsp;s; one-shot states declare <code>next</code> and return to idle automatically.
+    Keys: <kbd>1</kbd> idle, <kbd>2</kbd> walk, <kbd>3</kbd> run, <kbd>4</kbd> punch, <kbd>5</kbd> wave.
+  </p>
+</header>
+<div class="bar" id="buttons"></div>
+<canvas id="stage"></canvas>
+<div id="hud"></div>
+
+<script type="module">
+import { AnimationClip, AnimationStateMachine, CanvasRenderer, versionString } from '../src/index.js';
+
+const SIZE = { width: 900, height: 430 };
+const canvas = document.getElementById('stage');
+const renderer = new CanvasRenderer(canvas);
+renderer.resize(SIZE.width, SIZE.height);
+
+const ids = ['idle-breathe', 'walk-loop', 'run-loop', 'punch-straight', 'wave-gesture'];
+const clips = {};
+for (const id of ids) {
+  const response = await fetch(`../animations/${id}.json`);
+  if (!response.ok) throw new Error(`could not load ${id}: HTTP ${response.status}`);
+  clips[id] = AnimationClip.fromJSON(await response.json());
+}
+
+const sm = new AnimationStateMachine({
+  clips,
+  initial: 'idle-breathe',
+  states: {
+    'idle-breathe': { clip: 'idle-breathe', loop: 'loop' },
+    'walk-loop': { clip: 'walk-loop', loop: 'loop' },
+    'run-loop': { clip: 'run-loop', loop: 'loop' },
+    'punch-straight': { clip: 'punch-straight', loop: 'once', next: 'idle-breathe', fadeIn: 0.05 },
+    'wave-gesture': { clip: 'wave-gesture', loop: 'once', next: 'idle-breathe', fadeIn: 0.1 },
+  },
+});
+
+const buttons = document.getElementById('buttons');
+const order = ['idle-breathe', 'walk-loop', 'run-loop', 'punch-straight', 'wave-gesture'];
+const labels = { 'idle-breathe': 'Idle', 'walk-loop': 'Walk', 'run-loop': 'Run', 'punch-straight': 'Punch', 'wave-gesture': 'Wave' };
+const buttonsById = {};
+
+function play(id) {
+  sm.transitionTo(id, { duration: 0.12 });
+  for (const [key, button] of Object.entries(buttonsById)) button.classList.toggle('active', key === id);
+}
+
+for (const id of order) {
+  const button = document.createElement('button');
+  button.textContent = labels[id];
+  button.onclick = () => play(id);
+  buttons.appendChild(button);
+  buttonsById[id] = button;
+}
+
+window.addEventListener('keydown', (event) => {
+  const map = { Digit1: 'idle-breathe', Digit2: 'walk-loop', Digit3: 'run-loop', Digit4: 'punch-straight', Digit5: 'wave-gesture' };
+  if (map[event.code]) play(map[event.code]);
+});
+
+const hud = document.getElementById('hud');
+let last = performance.now();
+let time = 0;
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000);
+  last = now;
+  time += dt;
+  sm.update(dt);
+
+  renderer.clear('#0b0e14');
+  const ctx = renderer.ctx;
+  ctx.save();
+  ctx.strokeStyle = '#1d2735';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(80, 372);
+  ctx.lineTo(820, 372);
+  ctx.stroke();
+  // subtle floor grid
+  for (let x = 80; x < 820; x += 40) {
+    ctx.strokeStyle = 'rgba(56,189,248,0.08)';
+    ctx.beginPath();
+    ctx.moveTo(x, 372);
+    ctx.lineTo(x + 18, 380);
+    ctx.stroke();
+  }
+  ctx.restore();
+
+  renderer.draw(sm.pose, { x: 450, y: 300, scale: 3.1, facing: 1 });
+
+  const clipDuration = sm.current?.clip?.duration || 1;
+  hud.innerHTML = `
+    <div><b>${versionString()}</b></div>
+    <div>state: <b>${sm.state}</b> · clip: <b>${sm.clipId}</b></div>
+    <div>time: <b>${sm.current ? sm.current.time.toFixed(2) : '0.00'}s</b> / ${clipDuration.toFixed(2)}s · normalized <b>${sm.normalizedTime.toFixed(2)}</b></div>
+    <div>fade: <b>${sm.fade.active ? (sm.fade.weight).toFixed(2) : '1.00'}</b> · previous clip: <b>${sm.outgoing?.clip?.id || '—'}</b></div>
+    <div>events: <b>${sm.events.map((e) => e.name).join(', ') || '—'}</b></div>
+  `;
+
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

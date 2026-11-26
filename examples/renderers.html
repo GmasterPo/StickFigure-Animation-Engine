@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>StickFigure Engine — Three Renderers</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #090c12; color: #e7eef8; font: 14px/1.5 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { padding: 16px 20px 6px; }
+  h1 { margin: 0 0 4px; font-size: 18px; }
+  header p { margin: 0; color: #93a3b8; max-width: 78ch; }
+  .bar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; padding: 10px 20px; }
+  button { background: #16202e; color: #d9e7f7; border: 1px solid #253449; border-radius: 8px; padding: 7px 12px; font: inherit; cursor: pointer; }
+  button.active { border-color: #38bdf8; color: #7dd3fc; }
+  label { color: #93a3b8; font-size: 12px; display: flex; gap: 8px; align-items: center; }
+  .stage { position: relative; margin: 0 20px; }
+  canvas { display: block; border: 1px solid #1b2534; border-radius: 12px; background: #090c12; width: 100%; height: auto; }
+  svg { position: absolute; top: 0; left: 33.4%; width: 33.3%; height: 100%; pointer-events: none; }
+  #hud { padding: 10px 20px 24px; font: 12px ui-monospace, monospace; color: #8fa3bb; }
+  .labels { display: flex; padding: 6px 20px 0; color: #6f8299; font-size: 12px; }
+  .labels span { flex: 1; }
+</style>
+</head>
+<body>
+<header>
+  <h1>One clip, three renderers</h1>
+  <p>
+    The same <code>AnimationClip</code> drives a Canvas skeletal renderer (left), a live <code>SVGRenderer</code> (centre, real DOM
+    nodes) and a <code>SpriteSheetPlayer</code> consuming the baked PNG atlas (right). Pick a clip and scrub to compare fidelity
+    versus cost.
+  </p>
+</header>
+<div class="bar" id="buttons"></div>
+<div class="bar">
+  <button id="play">Pause</button>
+  <label>speed <input id="speed" type="range" min="0.25" max="2" step="0.05" value="1" style="width:150px" /></label>
+  <label>scrub <input id="scrub" type="range" min="0" max="1" step="0.005" value="0" style="width:220px" /></label>
+</div>
+<div class="labels"><span>Canvas — vector bones</span><span>SVG — live DOM</span><span>PNG atlas — 20 fps</span></div>
+<div class="stage">
+  <canvas id="stage"></canvas>
+  <svg id="vector" viewBox="0 0 320 430" aria-label="SVG stick figure preview"></svg>
+</div>
+<div id="hud"></div>
+
+<script type="module">
+import { AnimationClip, CanvasRenderer, SVGRenderer, SpriteSheet, SpriteSheetPlayer } from '../src/index.js';
+
+const W = 960;
+const H = 430;
+const canvas = document.getElementById('stage');
+const renderer = new CanvasRenderer(canvas, { style: { stroke: '#f8fafc', farStroke: '#64748b' } });
+renderer.resize(W, H);
+const svg = new SVGRenderer(document.getElementById('vector'), { style: { stroke: '#f8fafc', farStroke: '#64748b', headFill: '#f8fafc' } });
+
+const CLIPS = [
+  { id: 'punch-straight', atlas: 'combat', label: 'Punch' },
+  { id: 'walk-loop', atlas: 'locomotion', label: 'Walk' },
+  { id: 'wave-gesture', atlas: 'gestures', label: 'Wave' },
+];
+
+const buttonsEl = document.getElementById('buttons');
+const hud = document.getElementById('hud');
+const playEl = document.getElementById('play');
+const speedEl = document.getElementById('speed');
+const scrubEl = document.getElementById('scrub');
+
+let clip = null;
+let sheet = null;
+let player = null;
+let time = 0;
+let playing = true;
+let speed = 1;
+let lastEvent = '—';
+
+for (const config of CLIPS) {
+  const button = document.createElement('button');
+  button.textContent = config.label;
+  button.dataset.id = config.id;
+  button.onclick = () => select(config, button);
+  buttonsEl.appendChild(button);
+}
+
+async function select(config, button) {
+  for (const other of buttonsEl.children) other.classList.remove('active');
+  button.classList.add('active');
+
+  const clipJson = await (await fetch(`../animations/${config.id}.json`)).json();
+  clip = AnimationClip.fromJSON(clipJson);
+
+  const atlas = await (await fetch(`../assets/spritesheets/${config.atlas}.json`)).json();
+  atlas.image = `../assets/spritesheets/${config.atlas}.png`;
+  sheet = new SpriteSheet(atlas);
+  await sheet.load();
+  player = new SpriteSheetPlayer(sheet, { animation: config.id });
+  player.on('hit', () => { lastEvent = 'hit'; });
+  player.on('whoosh', () => { lastEvent = 'whoosh'; });
+  player.on('finished', () => { lastEvent = 'finished'; });
+
+  time = 0;
+  playing = true;
+  playEl.textContent = 'Pause';
+}
+
+playEl.onclick = () => {
+  playing = !playing;
+  if (player) player.playing = playing;
+  playEl.textContent = playing ? 'Pause' : 'Play';
+};
+speedEl.oninput = () => { speed = Number(speedEl.value); if (player) player.speed = speed; };
+scrubEl.oninput = () => { time = Number(scrubEl.value) * (clip?.duration || 1); };
+
+function frame(now) {
+  const dt = Math.min(0.05, (now - (frame.last || now)) / 1000);
+  frame.last = now;
+  if (!clip) return requestAnimationFrame(frame);
+
+  if (playing) time += dt * speed;
+  player.playing = playing;
+  player.speed = speed;
+  player.update(dt);
+
+  const pose = clip.sample(time);
+  const local = clip.localTime(time);
+  if (document.activeElement !== scrubEl) scrubEl.value = String(local / clip.duration);
+
+  renderer.clear('#090c12');
+  const ctx = renderer.ctx;
+  ctx.save();
+  for (const panel of [1, 2]) {
+    ctx.strokeStyle = '#151f2d';
+    ctx.beginPath();
+    ctx.moveTo((W / 3) * panel, 40);
+    ctx.lineTo((W / 3) * panel, H - 40);
+    ctx.stroke();
+  }
+  ctx.strokeStyle = '#1c2636';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(40, 372);
+  ctx.lineTo(W - 40, 372);
+  ctx.stroke();
+  ctx.restore();
+
+  renderer.draw(pose, { x: 165, y: 300, scale: 2.7, facing: 1 });
+  svg.draw(pose, { width: 320, height: 430, x: 160, y: 300, scale: 2.55, facing: 1 });
+
+  const feetFromCellBottom = sheet.cell.height - (sheet.atlas.origin.y + 44 * sheet.atlas.scale);
+  const drawScale = 2.4;
+  player.draw(ctx, { x: 800, y: 372 - feetFromCellBottom * drawScale, scale: drawScale, facing: 1 });
+
+  hud.textContent = `clip ${clip.id} · t ${local.toFixed(2)}s / ${clip.duration.toFixed(2)}s · sprite frame ${player.frame} · event ${lastEvent}`;
+  requestAnimationFrame(frame);
+}
+
+await select(CLIPS[0], buttonsEl.querySelector('button'));
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>

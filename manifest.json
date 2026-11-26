@@ -1,0 +1,338 @@
+{
+  "format": "stickfigure-manifest",
+  "version": "1.0",
+  "generatedBy": "tools/bake-lib.mjs",
+  "generatedAt": "2026-11-26",
+  "repository": {
+    "name": "StickFigure-Animation-Engine",
+    "description": "Zero-dependency skeletal animation engine for stick figures: rig, clips, state machines, blending, procedural motion, Canvas and SVG renderers, sprite sheets, JSON import/export and asset baking.",
+    "url": "https://github.com/GmasterPo/StickFigure-Animation-Engine",
+    "keywords": [
+      "stick-figure",
+      "animation-engine",
+      "skeletal-animation",
+      "canvas",
+      "svg",
+      "spritesheet",
+      "state-machine",
+      "javascript"
+    ]
+  },
+  "license": "MIT",
+  "skeleton": "stick-humanoid",
+  "engine": {
+    "name": "StickFigure-Animation-Engine",
+    "version": "1.0.0",
+    "url": "https://github.com/GmasterPo/StickFigure-Animation-Engine"
+  },
+  "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
+  "relatedRepositories": [
+    {
+      "name": "StickFigure-Combat",
+      "role": "44 combat clips + fighting runtime"
+    },
+    {
+      "name": "StickFigure-Movement",
+      "role": "21 movement clips + platformer controller"
+    },
+    {
+      "name": "StickFigure-Physics",
+      "role": "ragdoll, knockback and balance systems"
+    }
+  ],
+  "demoLibrary": true,
+  "bake": {
+    "fps": 20,
+    "cell": 128,
+    "scale": 0.7,
+    "originX": 64,
+    "originY": 82
+  },
+  "stats": {
+    "animations": 6,
+    "totalDuration": 6.52,
+    "byAction": {
+      "idle": 1,
+      "walk": 1,
+      "run": 1,
+      "jump": 1,
+      "punch": 1,
+      "gesture": 1
+    },
+    "byStyle": {
+      "realistic": 6
+    },
+    "byLicense": {
+      "MIT": 6
+    }
+  },
+  "tags": [
+    "air",
+    "hand-authored",
+    "loop",
+    "procedural",
+    "punch",
+    "wave"
+  ],
+  "categories": [
+    {
+      "id": "locomotion",
+      "label": "Locomotion Demos",
+      "description": "Procedural idle, walk and run exported to keyframes.",
+      "count": 3
+    },
+    {
+      "id": "air",
+      "label": "Air Demo",
+      "description": "Airborne tuck sampled across a velocity sweep.",
+      "count": 1
+    },
+    {
+      "id": "gestures",
+      "label": "Gestures",
+      "description": "Hand-authored greeting wave.",
+      "count": 1
+    },
+    {
+      "id": "combat",
+      "label": "Combat Sample",
+      "description": "A straight punch in the combat clip format.",
+      "count": 1
+    }
+  ],
+  "atlases": {
+    "locomotion": "locomotion.json",
+    "air": "air.json",
+    "combat": "combat.json",
+    "gestures": "gestures.json"
+  },
+  "animations": [
+    {
+      "id": "idle-breathe",
+      "name": "Idle Breathe",
+      "action": "idle",
+      "style": "realistic",
+      "complexity": 1,
+      "duration": 2.4,
+      "loop": "loop",
+      "speed": 1,
+      "tags": [
+        "loop",
+        "procedural"
+      ],
+      "description": "Procedural breathing idle exported to keyframes. The same motion is available continuously via buildIdlePose().",
+      "source": "original-procedural",
+      "license": "MIT",
+      "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
+      "formats": [
+        "json",
+        "js",
+        "svg",
+        "spritesheet"
+      ],
+      "engine": "StickFigure-Animation-Engine",
+      "files": {
+        "json": "animations/idle-breathe.json",
+        "svg": "assets/svg/idle-breathe.svg",
+        "spritesheet": "assets/spritesheets/locomotion.png",
+        "atlas": "assets/spritesheets/locomotion.json"
+      },
+      "sheet": {
+        "group": "locomotion",
+        "frames": 49,
+        "fps": 20
+      },
+      "events": []
+    },
+    {
+      "id": "walk-loop",
+      "name": "Walk Loop",
+      "action": "walk",
+      "style": "realistic",
+      "complexity": 2,
+      "duration": 0.9,
+      "loop": "loop",
+      "speed": 1,
+      "tags": [
+        "loop",
+        "procedural"
+      ],
+      "description": "One full walk cycle sampled from buildWalkPose(). Eight keys reproduce the gait closely enough for most games.",
+      "source": "original-procedural",
+      "license": "MIT",
+      "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
+      "formats": [
+        "json",
+        "js",
+        "svg",
+        "spritesheet"
+      ],
+      "engine": "StickFigure-Animation-Engine",
+      "files": {
+        "json": "animations/walk-loop.json",
+        "svg": "assets/svg/walk-loop.svg",
+        "spritesheet": "assets/spritesheets/locomotion.png",
+        "atlas": "assets/spritesheets/locomotion.json"
+      },
+      "sheet": {
+        "group": "locomotion",
+        "frames": 19,
+        "fps": 20
+      },
+      "events": []
+    },
+    {
+      "id": "run-loop",
+      "name": "Run Loop",
+      "action": "run",
+      "style": "realistic",
+      "complexity": 3,
+      "duration": 0.62,
+      "loop": "loop",
+      "speed": 1,
+      "tags": [
+        "loop",
+        "procedural"
+      ],
+      "description": "Run cycle sampled from buildRunPose(), including both flight phases and the forward lean.",
+      "source": "original-procedural",
+      "license": "MIT",
+      "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
+      "formats": [
+        "json",
+        "js",
+        "svg",
+        "spritesheet"
+      ],
+      "engine": "StickFigure-Animation-Engine",
+      "files": {
+        "json": "animations/run-loop.json",
+        "svg": "assets/svg/run-loop.svg",
+        "spritesheet": "assets/spritesheets/locomotion.png",
+        "atlas": "assets/spritesheets/locomotion.json"
+      },
+      "sheet": {
+        "group": "locomotion",
+        "frames": 13,
+        "fps": 20
+      },
+      "events": []
+    },
+    {
+      "id": "jump-tuck",
+      "name": "Jump Tuck",
+      "action": "jump",
+      "style": "realistic",
+      "complexity": 2,
+      "duration": 0.8,
+      "loop": "once",
+      "speed": 1,
+      "tags": [
+        "air",
+        "procedural"
+      ],
+      "description": "Airborne tuck sampled across a rise-and-fall velocity sweep, showing how one generator covers the whole arc.",
+      "source": "original-procedural",
+      "license": "MIT",
+      "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
+      "formats": [
+        "json",
+        "js",
+        "svg",
+        "spritesheet"
+      ],
+      "engine": "StickFigure-Animation-Engine",
+      "files": {
+        "json": "animations/jump-tuck.json",
+        "svg": "assets/svg/jump-tuck.svg",
+        "spritesheet": "assets/spritesheets/air.png",
+        "atlas": "assets/spritesheets/air.json"
+      },
+      "sheet": {
+        "group": "air",
+        "frames": 17,
+        "fps": 20
+      },
+      "events": []
+    },
+    {
+      "id": "punch-straight",
+      "name": "Straight Punch",
+      "action": "punch",
+      "style": "realistic",
+      "complexity": 1,
+      "duration": 0.4,
+      "loop": "once",
+      "speed": 1,
+      "tags": [
+        "punch",
+        "hand-authored"
+      ],
+      "description": "A compact straight punch used by the state machine example; identical in structure to the combat library clips.",
+      "source": "original-procedural",
+      "license": "MIT",
+      "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
+      "formats": [
+        "json",
+        "js",
+        "svg",
+        "spritesheet"
+      ],
+      "engine": "StickFigure-Animation-Engine",
+      "files": {
+        "json": "animations/punch-straight.json",
+        "svg": "assets/svg/punch-straight.svg",
+        "spritesheet": "assets/spritesheets/combat.png",
+        "atlas": "assets/spritesheets/combat.json"
+      },
+      "sheet": {
+        "group": "combat",
+        "frames": 9,
+        "fps": 20
+      },
+      "events": [
+        {
+          "time": 0.16,
+          "name": "hit"
+        }
+      ]
+    },
+    {
+      "id": "wave-gesture",
+      "name": "Wave Gesture",
+      "action": "gesture",
+      "style": "realistic",
+      "complexity": 2,
+      "duration": 1.4,
+      "loop": "once",
+      "speed": 1,
+      "tags": [
+        "wave",
+        "hand-authored"
+      ],
+      "description": "Hand-authored greeting wave, included as a second example of the clip JSON format alongside the baked procedural clips.",
+      "source": "original-procedural",
+      "license": "MIT",
+      "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
+      "formats": [
+        "json",
+        "js",
+        "svg",
+        "spritesheet"
+      ],
+      "engine": "StickFigure-Animation-Engine",
+      "files": {
+        "json": "animations/wave-gesture.json",
+        "svg": "assets/svg/wave-gesture.svg",
+        "spritesheet": "assets/spritesheets/gestures.png",
+        "atlas": "assets/spritesheets/gestures.json"
+      },
+      "sheet": {
+        "group": "gestures",
+        "frames": 29,
+        "fps": 20
+      },
+      "events": []
+    }
+  ]
+}
