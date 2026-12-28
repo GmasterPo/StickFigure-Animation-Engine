@@ -1,5 +1,5 @@
 /**
- * Martial arts styles as data, parsed from docs/martial-arts-specs.md.
+ * Martial arts styles as data.
  *
  * Angle convention (from the spec): 0 degrees points straight down, +90 points
  * forward (+X), +180 points straight up. Every arm/leg pair of numbers is

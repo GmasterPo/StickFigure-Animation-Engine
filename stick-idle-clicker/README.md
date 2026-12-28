@@ -9,7 +9,7 @@ packaged for Android with Capacitor. Mobile portrait first.
   **Upgrades**, **Styles** and **Weapons** tabs.
 - **Procedural rig** — every stick figure is drawn from joint coordinates
   (head, neck, shoulders, elbows, hands, hips, knees, feet). No sprite sheets are
-  used at runtime; `references/*.png` are proportion guides only.
+  used at runtime.
 - **Big numbers** — `break_infinity.js` `Decimal` for gold, HP, damage and costs,
   with a compact formatter (`1.25K`, `4.80M`, `9.15B`, `1.40e12`).
 
@@ -50,10 +50,9 @@ src/
     weapons.ts   6 procedural weapons: stats, level scaling (1.18^level), unlock waves, synergies
     enemies.ts   Street Brawler, Riot Shielder, Shadow Assassin, Iron Brute, Acrobat
   components/  CombatViewport, StatHeader, UpgradePanel, UpgradesTab, StylesTab,
-               WeaponsTab, OfflineModal, ReferenceGuides (dev only), Icons
+               WeaponsTab, OfflineModal, Icons
   utils/       format.ts (Decimal formatter), useGameState.ts (React subscription)
   styles.css   mobile-first theme
-references/    PNG pose guides (visual reference only, never bundled)
 ```
 
 ## Game loop
@@ -114,8 +113,7 @@ references/    PNG pose guides (visual reference only, never bundled)
 
 ## Martial arts system
 
-Implemented from [docs/martial-arts-specs.md](docs/martial-arts-specs.md). Angle
-convention: 0 = down, +90 = forward, +180 = up. Rig proportions: head r 0.08H,
+Angle convention: 0 = down, +90 = forward, +180 = up. Rig proportions: head r 0.08H,
 torso 0.32H, upper arm 0.16H, forearm 0.16H, thigh 0.22H, shin 0.22H.
 
 | Style | Reach | Interval | Trail | Passive |
@@ -279,14 +277,6 @@ Progression rotates through four **Combat Zones** that shift every 5 waves
 - **Master's Instinct:** one-time Chi upgrade in the Dojo (5 Chi Tokens) that
   unlocks the Auto-Adapt toggle. While ON, the hero switches to an advantaged
   unlocked style automatically whenever a new 5-wave zone begins.
-
-## Reference guides (dev only)
-
-
-Place PNGs in `/references` (outside `src/`). They are not imported anywhere and
-Vite never copies the folder to `dist/`. During `npm run dev`, the "Pose guides"
-button lists and shows them for comparison against the procedural rig. See
-`references/README.md`.
 
 ## Android (Capacitor)
 
