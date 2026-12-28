@@ -1,0 +1,36 @@
+{
+  "name": "stick-idle-clicker",
+  "private": true,
+  "version": "1.0.0",
+  "description": "2D side-scrolling stick-figure idle clicker for mobile web and Android (Capacitor).",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "build:cap": "vite build && npx cap sync",
+    "cap:sync": "npm run build && npx cap sync",
+    "android:apk": "npm run build:cap && cd android && ./gradlew assembleDebug",
+    "android:aab": "npm run build:cap && cd android && ./gradlew bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^9.2.1",
+    "@capacitor/app": "^9.0.3",
+    "@capacitor/core": "^9.2.1",
+    "@capacitor/ios": "^9.2.1",
+    "@capacitor/status-bar": "^9.0.3",
+    "@supabase/supabase-js": "^2.121.0",
+    "break_infinity.js": "^2.2.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^9.2.1",
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.0.0",
+    "@types/react-dom": "^19.0.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.6"
+  }
+}

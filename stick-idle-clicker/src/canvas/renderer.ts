@@ -1,0 +1,2833 @@
+import { BALANCE } from '../data/balance';
+import { BOSS_BY_ID, BOSS_COUNTER_ZONE_RADIUS, BOSS_STROKE_MULT, type BossId } from '../data/bosses';
+import { ENEMY_BY_ID, type EnemyEmblem, type EnemyWeapon } from '../data/enemies';
+import { STYLE_BY_ID, type JointPose, type StrikeDef, type StyleId, type TrailKind } from '../data/styles';
+import { WEAPON_BY_ID, type WeaponDef, type WeaponId } from '../data/weapons';
+import type { BossView, EnemyView, FloatKind, GameView } from '../engine/types';
+import { computeRig, runPose, sampleIdlePose, sampleStrikePose, type Rig, type Vec } from './rig';
+
+const TAU = Math.PI * 2;
+const DEG = Math.PI / 180;
+
+function clamp01(v: number): number {
+  return v < 0 ? 0 : v > 1 ? 1 : v;
+}
+
+function mod(n: number, m: number): number {
+  return ((n % m) + m) % m;
+}
+
+function hexToRgb(hex: string): [number, number, number] {
+  const clean = hex.replace('#', '');
+  const full = clean.length === 3 ? clean.split('').map((c) => c + c).join('') : clean;
+  return [
+    parseInt(full.slice(0, 2), 16),
+    parseInt(full.slice(2, 4), 16),
+    parseInt(full.slice(4, 6), 16),
+  ];
+}
+
+function mixHex(a: string, b: string, t: number): string {
+  const [r1, g1, b1] = hexToRgb(a);
+  const [r2, g2, b2] = hexToRgb(b);
+  const r = Math.round(r1 + (r2 - r1) * t);
+  const g = Math.round(g1 + (g2 - g1) * t);
+  const bl = Math.round(b1 + (b2 - b1) * t);
+  return `rgb(${r}, ${g}, ${bl})`;
+}
+
+function rgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function shade(hex: string, factor: number): string {
+  const [r, g, b] = hexToRgb(hex);
+  const f = (v: number) => Math.max(0, Math.min(255, Math.round(v * factor)));
+  return `rgb(${f(r)}, ${f(g)}, ${f(b)})`;
+}
+
+function roundRect(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number,
+): void {
+  const rr = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + rr, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rr);
+  ctx.arcTo(x + w, y + h, x, y + h, rr);
+  ctx.arcTo(x, y + h, x, y, rr);
+  ctx.arcTo(x, y, x + w, y, rr);
+  ctx.closePath();
+}
+
+function dist(a: Vec, b: Vec): number {
+  return Math.hypot(a.x - b.x, a.y - b.y);
+}
+
+interface FigureColors {
+  near: string;
+  far: string;
+  head: string;
+  accent: string;
+}
+
+const HERO_COLORS: FigureColors = {
+  near: '#eef4ff',
+  far: '#8fa6cd',
+  head: '#f8fbff',
+  accent: '#7dd3fc',
+};
+
+interface FigureOptions {
+  x: number;
+  groundY: number;
+  scale: number;
+  facing: 1 | -1;
+  colors: FigureColors;
+  weapon?: WeaponDef;
+  /** Attack progress / trail colour for animated weapons (nunchucks swing, fist glow). */
+  weaponAnim?: WeaponAnim;
+  enemyWeapon?: EnemyWeapon;
+  /** Stage Boss id: draws the boss gear and longer flowing headband trails. */
+  boss?: BossId | null;
+  strokeMult?: number;
+  glow?: string;
+  time: number;
+  rotate?: number;
+  offsetY?: number;
+  groundShadow?: boolean;
+}
+
+/** Joint anchors needed to draw a weapon, in rig units. Rig satisfies this shape. */
+export interface WeaponAnchors {
+  handFront: Vec;
+  handTipFront: Vec;
+  handBack: Vec;
+  handTipBack: Vec;
+  elbowFront: Vec;
+  elbowBack: Vec;
+  /** Down-based forearm angles (0 = down, 90 = forward). */
+  forearmFrontAngle: number;
+  forearmBackAngle: number;
+}
+
+export interface WeaponAnim {
+  time: number;
+  /** Normalized progress of the current strike, or null when idle. */
+  progress: number | null;
+  strike: StrikeDef | null;
+  /** Accent colour, e.g. the equipped style's trail colour. */
+  trailColor: string;
+}
+
+interface Star {
+  x: number;
+  y: number;
+  size: number;
+  phase: number;
+}
+
+const SPEED_STREAKS = [
+  { y: 0.13, len: 64, alpha: 0.1, speed: 1.8, shift: 0.05 },
+  { y: 0.25, len: 92, alpha: 0.07, speed: 1.4, shift: 0.32 },
+  { y: 0.39, len: 54, alpha: 0.09, speed: 2.1, shift: 0.58 },
+  { y: 0.52, len: 78, alpha: 0.06, speed: 1.6, shift: 0.79 },
+  { y: 0.66, len: 62, alpha: 0.08, speed: 1.9, shift: 0.21 },
+];
+
+function applyFlinch(pose: JointPose, amount: number): JointPose {
+  return {
+    ...pose,
+    torsoLean: pose.torsoLean - amount * 6,
+    head: pose.head - amount * 5,
+    armFront: pose.armFront + amount * 10,
+    armBack: pose.armBack + amount * 10,
+    hipX: pose.hipX - amount * 3,
+  };
+}
+
+function limb(
+  ctx: CanvasRenderingContext2D,
+  points: Vec[],
+  widths: number[],
+  color: string,
+): void {
+  ctx.strokeStyle = color;
+  for (let i = 0; i < points.length - 1; i += 1) {
+    ctx.lineWidth = widths[i];
+    ctx.beginPath();
+    ctx.moveTo(points[i].x, points[i].y);
+    ctx.lineTo(points[i + 1].x, points[i + 1].y);
+    ctx.stroke();
+  }
+}
+
+function line(
+  ctx: CanvasRenderingContext2D,
+  a: Vec,
+  b: Vec,
+  width: number,
+  color: string,
+): void {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = width;
+  ctx.beginPath();
+  ctx.moveTo(a.x, a.y);
+  ctx.lineTo(b.x, b.y);
+  ctx.stroke();
+}
+
+function drawHeadband(
+  ctx: CanvasRenderingContext2D,
+  rig: Rig,
+  color: string,
+  time: number,
+  flow = 1,
+): void {
+  const hx = rig.head.x;
+  const hy = rig.head.y;
+  const wave = Math.sin(time * 10);
+  const wave2 = Math.sin(time * 10 + 1.6);
+  const len = flow > 1.5 ? 1.9 : 1;
+  line(ctx, { x: hx - 8.2, y: hy - 2.3 }, { x: hx + 8.2, y: hy - 2.3 }, 2.6, color);
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2 * Math.min(1.7, Math.max(1, flow));
+  ctx.lineCap = 'round';
+  // Flowing ribbons: longer and more animated for Stage Bosses (flow > 1.5).
+  ctx.beginPath();
+  ctx.moveTo(hx - 7.6, hy - 1.4);
+  ctx.quadraticCurveTo(hx - 14 * len, hy - 4 + wave * 1.5 * len, hx - 20.5 * len, hy - 2 + wave * 2.8 * len);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(hx - 7.2, hy - 0.4);
+  ctx.quadraticCurveTo(hx - 15 * len, hy + 1.4 + wave2 * 1.5 * len, hx - 22.5 * len, hy + 2 + wave2 * 2.4 * len);
+  ctx.stroke();
+  if (len > 1) {
+    const wave3 = Math.sin(time * 10 + 3.1);
+    ctx.beginPath();
+    ctx.moveTo(hx - 7.4, hy + 0.2);
+    ctx.quadraticCurveTo(hx - 16 * len, hy + 5 + wave3 * 1.6 * len, hx - 25 * len, hy + 0.6 + wave3 * 3.2 * len);
+    ctx.stroke();
+  }
+}
+
+/** Unit vector along the lead forearm, from the elbow to the hand joint. */
+function forearmVector(hand: Vec, tip: Vec, forearmAngle: number): Vec {
+  const v = { x: tip.x - hand.x, y: tip.y - hand.y };
+  const len = Math.hypot(v.x, v.y);
+  if (len > 1e-4) return { x: v.x / len, y: v.y / len };
+  const r = forearmAngle * DEG;
+  return { x: Math.sin(r), y: Math.cos(r) };
+}
+
+/** Impact-phase intensity 0..1 for the current strike, or 0 outside IMPACT (or idle). */
+function impactIntensity(anim: WeaponAnim | undefined): number {
+  if (!anim || !anim.strike || anim.progress === null) return 0;
+  const s = anim.strike;
+  if (anim.progress < s.windupEnd || anim.progress > s.impactEnd) return 0;
+  return clamp01((anim.progress - s.windupEnd) / Math.max(0.0001, s.impactEnd - s.windupEnd));
+}
+
+/**
+ * Procedural weapon drawing anchored to the hand joints, in the figure's local
+ * rig space (rig units, facing +X). All six weapons use the forearm vector
+ * (elbow -> hand) so they rotate with the arm each frame.
+ */
+function drawWeaponArt(
+  ctx: CanvasRenderingContext2D,
+  weapon: WeaponDef,
+  anchors: WeaponAnchors,
+  anim?: WeaponAnim,
+): void {
+  const { kind, length, grip, width, color, accent } = weapon.draw;
+  const hand = anchors.handFront;
+  const handBack = anchors.handBack;
+  // Lead forearm vector (elbow -> hand); the weapon rotates with it.
+  const d = forearmVector(hand, anchors.handTipFront, anchors.forearmFrontAngle);
+  const db = forearmVector(handBack, anchors.handTipBack, anchors.forearmBackAngle);
+  const nx = -d.y;
+  const ny = d.x;
+  const trailColor = anim?.trailColor ?? accent;
+  const time = anim?.time ?? 0;
+  const impactU = impactIntensity(anim);
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (kind === 'fist') {
+    // Bare Fists: glowing knuckle wraps on BOTH hands in the style's trail colour.
+    for (const [h, dir] of [
+      [hand, d],
+      [handBack, db],
+    ] as const) {
+      const px = -dir.y;
+      const py = dir.x;
+      const cx = h.x + dir.x * 3.2;
+      const cy = h.y + dir.y * 3.2;
+      ctx.save();
+      ctx.shadowColor = trailColor;
+      ctx.shadowBlur = 12;
+      ctx.strokeStyle = trailColor;
+      ctx.lineWidth = 5.2;
+      ctx.beginPath();
+      ctx.moveTo(cx - px * 4.6, cy - py * 4.6);
+      ctx.lineTo(cx + px * 4.6, cy + py * 4.6);
+      ctx.stroke();
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      ctx.moveTo(cx - px * 3.2, cy - py * 3.2);
+      ctx.lineTo(cx + px * 3.2, cy + py * 3.2);
+      ctx.stroke();
+      ctx.fillStyle = trailColor;
+      ctx.beginPath();
+      ctx.arc(cx + dir.x * 3.4, cy + dir.y * 3.4, 1.7, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'brass') {
+    // Brass Knuckles: thick gold metallic caps over both fists.
+    for (const [h, dir] of [
+      [hand, d],
+      [handBack, db],
+    ] as const) {
+      const angle = Math.atan2(dir.y, dir.x);
+      ctx.save();
+      ctx.translate(h.x + dir.x * 4.2, h.y + dir.y * 4.2);
+      ctx.rotate(angle);
+      const grad = ctx.createLinearGradient(0, -5.5, 0, 5.5);
+      grad.addColorStop(0, '#FFE8B0');
+      grad.addColorStop(0.45, color);
+      grad.addColorStop(1, '#a85a22');
+      roundRect(ctx, -5.4, -5.4, 11.6, 10.8, 3.6);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.strokeStyle = '#7c2d12';
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
+      // Knuckle ridges.
+      ctx.fillStyle = '#FFE8B0';
+      for (const ky of [-3.2, 0, 3.2]) {
+        ctx.beginPath();
+        ctx.arc(5.4, ky, 1.5, 0, TAU);
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 0.9;
+      ctx.beginPath();
+      ctx.moveTo(-3.4, -3.6);
+      ctx.lineTo(2.6, -3.6);
+      ctx.stroke();
+      ctx.restore();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'staff') {
+    // Bo Staff: a 90px brown wooden staff centered on the lead hand, parallel to the forearm.
+    const half = length / 2;
+    const back: Vec = { x: hand.x - d.x * half, y: hand.y - d.y * half };
+    const front: Vec = { x: hand.x + d.x * half, y: hand.y + d.y * half };
+    line(ctx, back, front, width + 1.3, '#4a2c12');
+    line(ctx, back, front, width, color);
+    line(
+      ctx,
+      { x: back.x + nx * 0.8, y: back.y + ny * 0.8 },
+      { x: front.x + nx * 0.8, y: front.y + ny * 0.8 },
+      width * 0.28,
+      accent,
+    );
+    // Grip wraps near the hand and capped ends.
+    ctx.strokeStyle = '#d9b382';
+    ctx.lineWidth = 1.1;
+    for (let i = -2; i <= 2; i += 1) {
+      const gx = hand.x + d.x * (i * 2.6);
+      const gy = hand.y + d.y * (i * 2.6);
+      ctx.beginPath();
+      ctx.moveTo(gx + nx * width * 0.7, gy + ny * width * 0.7);
+      ctx.lineTo(gx - nx * width * 0.7, gy - ny * width * 0.7);
+      ctx.stroke();
+    }
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(back.x, back.y, 1.9, 0, TAU);
+    ctx.arc(front.x, front.y, 1.9, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'nunchucks') {
+    // Nunchucks: dark-wood handle in the lead hand, a flexible chain arc, and a
+    // second handle that hangs back at rest and whips forward during IMPACT.
+    const u = impactIntensity(anim);
+    const h1a: Vec = { x: hand.x - d.x * grip, y: hand.y - d.y * grip };
+    const h1b: Vec = { x: hand.x + d.x * length, y: hand.y + d.y * length };
+    const wobble = Math.sin(time * 5.2) * 0.22 * (1 - u);
+    const swing = -1.55 + 2.35 * u + wobble;
+    const ca = Math.cos(swing);
+    const sa = Math.sin(swing);
+    const d2: Vec = { x: d.x * ca - d.y * sa, y: d.x * sa + d.y * ca };
+    const chainLen = 11.5;
+    const h2a: Vec = { x: h1b.x + d2.x * chainLen, y: h1b.y + d2.y * chainLen };
+    const h2b: Vec = { x: h2a.x + d2.x * length, y: h2a.y + d2.y * length };
+
+    // Chain arc: quadratic curve bulging away from the swing.
+    const mx = (h1b.x + h2a.x) / 2;
+    const my = (h1b.y + h2a.y) / 2;
+    const cx = mx + nx * (4.2 - 6 * u);
+    const cy = my + ny * (4.2 - 6 * u);
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 2.3;
+    ctx.setLineDash([1.4, 2.4]);
+    ctx.beginPath();
+    ctx.moveTo(h1b.x, h1b.y);
+    ctx.quadraticCurveTo(cx, cy, h2a.x, h2a.y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Handle 1 (in hand).
+    line(ctx, h1a, h1b, width + 1.4, '#120d0a');
+    line(ctx, h1a, h1b, width, color);
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(h1b.x - d.x * 2.6 - nx * width * 0.72, h1b.y - d.y * 2.6 - ny * width * 0.72);
+    ctx.lineTo(h1b.x - d.x * 2.6 + nx * width * 0.72, h1b.y - d.y * 2.6 + ny * width * 0.72);
+    ctx.stroke();
+    // Handle 2 (swinging).
+    line(ctx, h2a, h2b, width + 1.4, '#120d0a');
+    line(ctx, h2a, h2b, width, color);
+    const n2x = -d2.y;
+    const n2y = d2.x;
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(h2a.x + d2.x * 2.6 - n2x * width * 0.72, h2a.y + d2.y * 2.6 - n2y * width * 0.72);
+    ctx.lineTo(h2a.x + d2.x * 2.6 + n2x * width * 0.72, h2a.y + d2.y * 2.6 + n2y * width * 0.72);
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(h2b.x, h2b.y, 1.8, 0, TAU);
+    ctx.fill();
+    if (u > 0) {
+      // Motion smear while whipping forward.
+      ctx.globalAlpha = 0.55 * u;
+      ctx.strokeStyle = '#cbd5e1';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(h1b.x, h1b.y, chainLen + length * 0.5, Math.atan2(d.y, d.x) + swing - 0.6, Math.atan2(d.y, d.x) + swing);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'tonfas') {
+    // Twin Tonfas: dark batons mounted along BOTH forearms, extending past the elbows.
+    const arms: Array<{ elbow: Vec; hand: Vec; dir: Vec }> = [
+      { elbow: anchors.elbowFront, hand, dir: d },
+      { elbow: anchors.elbowBack, hand: handBack, dir: db },
+    ];
+    for (const arm of arms) {
+      const dir = arm.dir;
+      const px = -dir.y;
+      const py = dir.x;
+      const back: Vec = { x: arm.elbow.x - dir.x * grip, y: arm.elbow.y - dir.y * grip };
+      const front: Vec = { x: arm.hand.x + dir.x * (length - grip), y: arm.hand.y + dir.y * (length - grip) };
+      line(ctx, back, front, width + 1.2, '#05080f');
+      line(ctx, back, front, width, color);
+      line(
+        ctx,
+        { x: back.x - px * 0.7, y: back.y - py * 0.7 },
+        { x: front.x - px * 0.7, y: front.y - py * 0.7 },
+        width * 0.3,
+        accent,
+      );
+      // Side handle at the hand, angled perpendicular to the forearm.
+      const side: Vec = { x: arm.hand.x + px * 6, y: arm.hand.y + py * 6 };
+      line(ctx, arm.hand, side, width * 0.85, color);
+      line(ctx, arm.hand, side, width * 0.28, accent);
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(back.x, back.y, 1.7, 0, TAU);
+      ctx.arc(side.x, side.y, 1.6, 0, TAU);
+      ctx.fill();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'takoba') {
+    // Takoba: wide double-edged steel broadsword with a crescent pommel and heavy orange slash arcs.
+    const u = impactU;
+    const half = width * 0.62;
+    const back: Vec = { x: hand.x - d.x * grip, y: hand.y - d.y * grip };
+    const guard: Vec = { x: hand.x + d.x * 3.2, y: hand.y + d.y * 3.2 };
+    const tip: Vec = { x: guard.x + d.x * length, y: guard.y + d.y * length };
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(guard.x + nx * half, guard.y + ny * half);
+    ctx.lineTo(tip.x + nx * half * 0.28, tip.y + ny * half * 0.28);
+    ctx.lineTo(tip.x - nx * half * 0.28, tip.y - ny * half * 0.28);
+    ctx.lineTo(guard.x - nx * half, guard.y - ny * half);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    // Fuller (centre ridge).
+    line(ctx, { x: guard.x + d.x * 4, y: guard.y + d.y * 4 }, { x: tip.x - d.x * 6, y: tip.y - d.y * 6 }, 1.1, '#f8fafc');
+    // Grip and crossguard.
+    line(ctx, back, guard, width * 0.52, '#3f2a1a');
+    line(
+      ctx,
+      { x: guard.x + nx * (half + 2.2), y: guard.y + ny * (half + 2.2) },
+      { x: guard.x - nx * (half + 2.2), y: guard.y - ny * (half + 2.2) },
+      2.6,
+      accent,
+    );
+    // Crescent pommel.
+    ctx.strokeStyle = accent;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(back.x - d.x * 1.5, back.y - d.y * 1.5, 4.2, Math.atan2(ny, nx) - 1.9, Math.atan2(-ny, -nx) + 1.9);
+    ctx.stroke();
+    // Heavy orange slash arcs during IMPACT.
+    if (u > 0) {
+      const alpha = Math.sin(u * Math.PI);
+      const shoulder = { x: hand.x - d.x * 16, y: hand.y - d.y * 16 };
+      const reach = Math.max(26, dist(shoulder, tip) + 6);
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = '#F77F00';
+      ctx.lineWidth = 6.5;
+      ctx.beginPath();
+      ctx.arc(shoulder.x, shoulder.y, reach, -1.0, 0.8);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.65;
+      ctx.strokeStyle = '#FFE8B0';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.arc(shoulder.x, shoulder.y, reach + 3, -0.95, 0.7);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'urumi') {
+    // Urumi: flexible multi-segment sine-wave whip blade lashing in figure-eights (~120px).
+    const u = impactU;
+    const segments = 12;
+    const phase = time * 9 + u * 5.2;
+    const amp = 2.5 + 9.5 * u;
+    const baseAngle = Math.atan2(d.y, d.x);
+    ctx.save();
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 8;
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    for (const [lw, col] of [
+      [width + 2.2, color],
+      [width * 0.5, '#e6fffb'],
+    ] as const) {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(hand.x, hand.y);
+      for (let i = 1; i <= segments; i += 1) {
+        const t = i / segments;
+        const along = t * length * (0.9 + 0.1 * u);
+        const wave =
+          Math.sin(t * Math.PI * 2.2 + phase) * amp * t + Math.sin(t * Math.PI * 4.4 - phase * 1.3) * amp * 0.35 * t;
+        const px = hand.x + Math.cos(baseAngle) * along - Math.sin(baseAngle) * wave;
+        const py = hand.y + Math.sin(baseAngle) * along + Math.cos(baseAngle) * wave;
+        ctx.lineTo(px, py);
+      }
+      ctx.stroke();
+    }
+    // Hilt.
+    const hilt: Vec = { x: hand.x - d.x * (grip + 2), y: hand.y - d.y * (grip + 2) };
+    line(ctx, hilt, hand, 2.6, '#9aa7b8');
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(hilt.x, hilt.y, 1.9, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'pudao') {
+    // Pudao: long wooden shaft with a broad curved cleaver blade that slams down on IMPACT.
+    const u = impactU;
+    const inImpact = anim && anim.strike && anim.progress !== null && anim.progress >= anim.strike.windupEnd && anim.progress <= anim.strike.impactEnd;
+    const tilt = inImpact ? -0.55 + 1.15 * u : 0;
+    const a = Math.atan2(d.y, d.x) + tilt;
+    const ax = { x: Math.cos(a), y: Math.sin(a) };
+    const px = -ax.y;
+    const py = ax.x;
+    const butt: Vec = { x: hand.x - ax.x * grip, y: hand.y - ax.y * grip };
+    const tip: Vec = { x: hand.x + ax.x * 26, y: hand.y + ax.y * 26 };
+    // Shaft.
+    line(ctx, butt, tip, width, color);
+    line(
+      ctx,
+      { x: butt.x + px * 0.7, y: butt.y + py * 0.7 },
+      { x: tip.x + px * 0.7, y: tip.y + py * 0.7 },
+      width * 0.25,
+      '#c98a4b',
+    );
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(butt.x, butt.y, 1.9, 0, TAU);
+    ctx.arc(tip.x, tip.y, 2, 0, TAU);
+    ctx.fill();
+    // Broad curved cleaver blade at the tip.
+    const bladeBack: Vec = { x: tip.x + ax.x * length * 0.16, y: tip.y + ax.y * length * 0.16 };
+    const bladeTip: Vec = { x: tip.x + ax.x * length, y: tip.y + ax.y * length };
+    const bladeCtrl: Vec = {
+      x: tip.x + ax.x * length * 0.62 - px * 8.5,
+      y: tip.y + ax.y * length * 0.62 - py * 8.5,
+    };
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.moveTo(tip.x - px * 2.2, tip.y - py * 2.2);
+    ctx.quadraticCurveTo(bladeCtrl.x, bladeCtrl.y, bladeTip.x, bladeTip.y);
+    ctx.quadraticCurveTo(
+      tip.x + ax.x * length * 0.45 + px * 3,
+      tip.y + ax.y * length * 0.45 + py * 3,
+      bladeBack.x - px * 2.6,
+      bladeBack.y - py * 2.6,
+    );
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = '#64748b';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    // Ground slam flash during IMPACT.
+    if (u > 0) {
+      const alpha = Math.sin(u * Math.PI);
+      ctx.globalAlpha = alpha * 0.8;
+      ctx.strokeStyle = '#fca5a5';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(tip.x + ax.x * 8, tip.y + ax.y * 8, 10 + u * 16, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'canne') {
+    // Canne de Combat: tapered wood cane with a silver tip and lunge glint.
+    const u = impactU;
+    const back: Vec = { x: hand.x - d.x * grip, y: hand.y - d.y * grip };
+    const tip: Vec = { x: hand.x + d.x * length, y: hand.y + d.y * length };
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(back.x + nx * width * 0.85, back.y + ny * width * 0.85);
+    ctx.lineTo(tip.x + nx * width * 0.32, tip.y + ny * width * 0.32);
+    ctx.lineTo(tip.x - nx * width * 0.32, tip.y - ny * width * 0.32);
+    ctx.lineTo(back.x - nx * width * 0.85, back.y - ny * width * 0.85);
+    ctx.closePath();
+    ctx.fill();
+    // Grip wrap and silver tip.
+    line(ctx, back, { x: back.x + d.x * 7, y: back.y + d.y * 7 }, width * 1.5, '#92400e');
+    line(ctx, { x: tip.x - d.x * 6, y: tip.y - d.y * 6 }, tip, width * 0.9, accent);
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 1.7, 0, TAU);
+    ctx.fill();
+    if (u > 0) {
+      const alpha = Math.sin(u * Math.PI);
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = '#e2e8f0';
+      ctx.lineWidth = 2;
+      for (let i = 0; i < 4; i += 1) {
+        const ang = Math.atan2(d.y, d.x) + (i - 1.5) * 0.42;
+        ctx.beginPath();
+        ctx.moveTo(tip.x + Math.cos(ang) * 5, tip.y + Math.sin(ang) * 5);
+        ctx.lineTo(tip.x + Math.cos(ang) * (11 + u * 8), tip.y + Math.sin(ang) * (11 + u * 8));
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'meteorhammer') {
+    // Meteor Hammer: rope from the lead hand to a glowing crimson steel sphere on an orbital arc.
+    const u = impactU;
+    const angle = time * 7.5 + u * 5.5;
+    const radius = length + 10 + 14 * u;
+    const sx = hand.x + Math.cos(angle) * radius - 2;
+    const sy = hand.y + Math.sin(angle) * radius * 0.8 - 2;
+    // Rope: gently curving line from the hand to the sphere.
+    ctx.strokeStyle = '#cbd5e1';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(hand.x, hand.y);
+    ctx.quadraticCurveTo((hand.x + sx) / 2 + nx * 4, (hand.y + sy) / 2 + ny * 4 + 5, sx, sy);
+    ctx.stroke();
+    // Orbital motion smear.
+    ctx.globalAlpha = 0.45;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(hand.x, hand.y - 2, radius, radius * 0.8, 0, angle - 0.9, angle);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+    // Glowing crimson sphere.
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(sx, sy, 5.4, 0, TAU);
+    ctx.fill();
+    ctx.shadowBlur = 0;
+    ctx.fillStyle = accent;
+    ctx.beginPath();
+    ctx.arc(sx - 1.6, sy - 1.8, 1.9, 0, TAU);
+    ctx.fill();
+    ctx.restore();
+    return;
+  }
+
+  if (kind === 'karambit') {
+    // Karambit: reverse-grip curved talon blades with tight yellow slash rings on IMPACT.
+    const u = impactU;
+    for (const [h, dir] of [
+      [hand, d],
+      [handBack, db],
+    ] as const) {
+      const px = -dir.y;
+      const py = dir.x;
+      // Finger ring behind the hand.
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(h.x - dir.x * (grip + 1.6), h.y - dir.y * (grip + 1.6), 3.2, 0, TAU);
+      ctx.stroke();
+      // Curved talon: starts at the hand and hooks forward then down.
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(h.x + dir.x * 2, h.y + dir.y * 2);
+      ctx.quadraticCurveTo(
+        h.x + dir.x * length * 0.85 + px * 2.5,
+        h.y + dir.y * length * 0.85 + py * 2.5,
+        h.x + dir.x * length * 0.55 - px * 7.5,
+        h.y + dir.y * length * 0.55 - py * 7.5,
+      );
+      ctx.stroke();
+      ctx.strokeStyle = accent;
+      ctx.lineWidth = 1.1;
+      ctx.beginPath();
+      ctx.moveTo(h.x + dir.x * 2, h.y + dir.y * 2);
+      ctx.quadraticCurveTo(
+        h.x + dir.x * length * 0.85 - px * 1.2,
+        h.y + dir.y * length * 0.85 - py * 1.2,
+        h.x + dir.x * length * 0.55 - px * 9,
+        h.y + dir.y * length * 0.55 - py * 9,
+      );
+      ctx.stroke();
+    }
+    if (u > 0) {
+      const alpha = Math.sin(u * Math.PI);
+      for (const h of [hand, handBack]) {
+        ctx.globalAlpha = alpha * 0.85;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 3;
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, 9 + u * 8, 0, TAU);
+        ctx.stroke();
+        ctx.globalAlpha = alpha * 0.55;
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.arc(h.x, h.y, 12 + u * 11, -0.6, 2.1);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+    return;
+  }
+
+  // Katana: curved silver blade with a gold guard, extending forward from the lead hand.
+  const hiltBack: Vec = { x: hand.x - d.x * (grip + 1.5), y: hand.y - d.y * (grip + 1.5) };
+  const guard: Vec = { x: hand.x + d.x * 2.5, y: hand.y + d.y * 2.5 };
+  const tip: Vec = { x: guard.x + d.x * length - nx * 5.2, y: guard.y + d.y * length - ny * 5.2 };
+  const ctrl: Vec = { x: guard.x + d.x * length * 0.55 - nx * 1.2, y: guard.y + d.y * length * 0.55 - ny * 1.2 };
+
+  // Hilt wrap and pommel.
+  line(ctx, hiltBack, guard, width + 1.6, '#1e1b33');
+  line(ctx, hiltBack, guard, width * 0.72, '#3f3350');
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 0.9;
+  for (let i = 1; i <= 3; i += 1) {
+    const t = i / 4;
+    const wx = hiltBack.x + (guard.x - hiltBack.x) * t;
+    const wy = hiltBack.y + (guard.y - hiltBack.y) * t;
+    ctx.beginPath();
+    ctx.moveTo(wx + nx * 1.8, wy + ny * 1.8);
+    ctx.lineTo(wx - nx * 1.8, wy - ny * 1.8);
+    ctx.stroke();
+  }
+  ctx.fillStyle = accent;
+  ctx.beginPath();
+  ctx.arc(hiltBack.x, hiltBack.y, 1.9, 0, TAU);
+  ctx.fill();
+
+  // Gold guard (tsuba), perpendicular to the blade.
+  line(
+    ctx,
+    { x: guard.x + nx * 5.6, y: guard.y + ny * 5.6 },
+    { x: guard.x - nx * 5.6, y: guard.y - ny * 5.6 },
+    width + 0.9,
+    '#a16207',
+  );
+  line(
+    ctx,
+    { x: guard.x + nx * 5.2, y: guard.y + ny * 5.2 },
+    { x: guard.x - nx * 5.2, y: guard.y - ny * 5.2 },
+    width + 0.2,
+    accent,
+  );
+
+  // Curved blade: outline, silver body, bright cutting edge with a white-blue glow.
+  ctx.save();
+  ctx.shadowColor = 'rgba(186, 230, 253, 0.9)';
+  ctx.shadowBlur = 7;
+  for (const [lw, col, off] of [
+    [width + 1.2, '#94a3b8', 0],
+    [width, color, 0],
+    [width * 0.32, '#ffffff', 0.7],
+  ] as const) {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.moveTo(guard.x - nx * off, guard.y - ny * off);
+    ctx.quadraticCurveTo(ctrl.x - nx * off, ctrl.y - ny * off, tip.x - nx * off, tip.y - ny * off);
+    ctx.stroke();
+  }
+  ctx.restore();
+  ctx.restore();
+}
+
+/**
+ * Draw a static procedural preview of a weapon (used by the Weapons tab icons).
+ * All six weapons render with the same drawing code as the hero's hands.
+ */
+export function drawWeaponPreview(
+  canvas: HTMLCanvasElement,
+  weaponId: WeaponId,
+  trailColor: string,
+  sizeCss = 46,
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+  const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
+  canvas.width = Math.max(1, Math.round(sizeCss * dpr));
+  canvas.height = Math.max(1, Math.round(sizeCss * dpr));
+  const def = WEAPON_BY_ID[weaponId];
+  const fit: Record<string, { scale: number; ox: number; oy: number }> = {
+    fist: { scale: 1.45, ox: 0.42, oy: 0.56 },
+    brass: { scale: 1.45, ox: 0.38, oy: 0.56 },
+    staff: { scale: 0.44, ox: 0.5, oy: 0.5 },
+    nunchucks: { scale: 0.82, ox: 0.17, oy: 0.36 },
+    tonfas: { scale: 0.85, ox: 0.52, oy: 0.46 },
+    blade: { scale: 0.75, ox: 0.22, oy: 0.38 },
+    takoba: { scale: 0.44, ox: 0.34, oy: 0.55 },
+    urumi: { scale: 0.36, ox: 0.13, oy: 0.5 },
+    pudao: { scale: 0.36, ox: 0.36, oy: 0.66 },
+    canne: { scale: 0.5, ox: 0.2, oy: 0.64 },
+    meteorhammer: { scale: 0.33, ox: 0.56, oy: 0.44 },
+    karambit: { scale: 1.25, ox: 0.56, oy: 0.38 },
+  };
+  const cfg = fit[def.draw.kind] ?? fit.fist;
+  // The fit table is tuned for a 46px card emblem; scale it up for larger previews.
+  const zoom = cfg.scale * (sizeCss / 46);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, sizeCss, sizeCss);
+  ctx.save();
+  ctx.translate(sizeCss * cfg.ox, sizeCss * cfg.oy);
+  ctx.rotate(0.5);
+  ctx.scale(zoom, zoom);
+  const jab = STYLE_BY_ID.boxing.strikes[0];
+  const mid = jab.windupEnd + (jab.impactEnd - jab.windupEnd) * 0.7;
+  const anchors: WeaponAnchors = {
+    handFront: { x: 0, y: 0 },
+    handTipFront: { x: 5, y: 0 },
+    handBack: { x: 0.5, y: 3.2 },
+    handTipBack: { x: 5.5, y: 3.2 },
+    elbowFront: { x: -16, y: 0 },
+    elbowBack: { x: -15.5, y: 3.2 },
+    forearmFrontAngle: 90,
+    forearmBackAngle: 90,
+  };
+  drawWeaponArt(ctx, def, anchors, { time: 0.6, progress: mid, strike: jab, trailColor });
+  ctx.restore();
+}
+
+/** Per-archetype enemy weapons: war club, dual daggers, or the riot shield. */
+function drawEnemyWeapon(
+  ctx: CanvasRenderingContext2D,
+  rig: Rig,
+  kind: EnemyWeapon,
+  near: string,
+  accent: string,
+): void {
+  const fdx = Math.sin(rig.forearmFrontAngle * DEG);
+  const fdy = Math.cos(rig.forearmFrontAngle * DEG);
+  const hand = rig.handFront;
+  const bdx = Math.sin(rig.forearmBackAngle * DEG);
+  const bdy = Math.cos(rig.forearmBackAngle * DEG);
+  const handB = rig.handBack;
+
+  if (kind === 'club') {
+    const base: Vec = { x: hand.x - fdx * 8, y: hand.y - fdy * 8 };
+    const tip: Vec = { x: hand.x + fdx * 40, y: hand.y + fdy * 40 };
+    line(ctx, base, tip, 5.4, '#6b4a2b');
+    line(
+      ctx,
+      { x: hand.x + fdx * 16, y: hand.y + fdy * 16 },
+      { x: tip.x + fdx * 4, y: tip.y + fdy * 4 },
+      9.5,
+      '#8a6038',
+    );
+    ctx.strokeStyle = '#c9a26b';
+    ctx.lineWidth = 1.6;
+    for (let i = 0; i < 3; i += 1) {
+      const px = hand.x + fdx * (24 + i * 7);
+      const py = hand.y + fdy * (24 + i * 7);
+      ctx.beginPath();
+      ctx.moveTo(px - fdy * 5, py + fdx * 5);
+      ctx.lineTo(px + fdy * 5, py - fdx * 5);
+      ctx.stroke();
+    }
+    ctx.fillStyle = '#c9a26b';
+    ctx.beginPath();
+    ctx.arc(tip.x + fdx * 2, tip.y + fdy * 2, 3, 0, TAU);
+    ctx.fill();
+    return;
+  }
+
+  if (kind === 'daggers') {
+    for (const [h, dx, dy] of [
+      [hand, fdx, fdy],
+      [handB, bdx, bdy],
+    ] as const) {
+      const guardX = h.x + dx * 4;
+      const guardY = h.y + dy * 4;
+      const tip: Vec = { x: guardX + dx * 16, y: guardY + dy * 16 };
+      line(ctx, { x: h.x - dx * 4, y: h.y - dy * 4 }, { x: guardX, y: guardY }, 2.4, '#2b2444');
+      line(ctx, { x: guardX + dy * 3.4, y: guardY - dx * 3.4 }, { x: guardX - dy * 3.4, y: guardY + dx * 3.4 }, 2, accent);
+      line(ctx, { x: guardX, y: guardY }, tip, 2.6, '#e2e8f0');
+      line(ctx, { x: guardX, y: guardY }, tip, 1, '#ffffff');
+    }
+    return;
+  }
+
+  if (kind === 'shield') {
+    // Thick vertical riot shield held in front of the lead arm.
+    const sx = Math.max(rig.handFront.x, rig.elbowFront.x) + 16;
+    const sy = rig.elbowFront.y - 26;
+    roundRect(ctx, sx - 7.5, sy, 15, 68, 4);
+    ctx.fillStyle = '#334155';
+    ctx.fill();
+    ctx.strokeStyle = '#93c5fd';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    // View slit and rivets.
+    ctx.fillStyle = 'rgba(147, 197, 253, 0.75)';
+    ctx.fillRect(sx - 4.5, sy + 12, 9, 4);
+    ctx.fillRect(sx - 4.5, sy + 22, 9, 3);
+    ctx.strokeStyle = 'rgba(15, 23, 42, 0.6)';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.moveTo(sx - 6, sy + 38);
+    ctx.lineTo(sx + 6, sy + 38);
+    ctx.moveTo(sx, sy + 1);
+    ctx.lineTo(sx, sy + 67);
+    ctx.stroke();
+    ctx.fillStyle = accent;
+    for (const ry of [sy + 6, sy + 62]) {
+      ctx.beginPath();
+      ctx.arc(sx, ry, 1.7, 0, TAU);
+      ctx.fill();
+    }
+    // Reinforce the visible plate edge.
+    void near;
+  }
+}
+
+/** Stage Boss gear drawn in the figure's local rig space (facing +X). */
+function drawBossGear(
+  ctx: CanvasRenderingContext2D,
+  rig: Rig,
+  boss: BossId,
+  time: number,
+): void {
+  const fdx = Math.sin(rig.forearmFrontAngle * DEG);
+  const fdy = Math.cos(rig.forearmFrontAngle * DEG);
+  const hand = rig.handFront;
+  const bdx = Math.sin(rig.forearmBackAngle * DEG);
+  const bdy = Math.cos(rig.forearmBackAngle * DEG);
+  const handB = rig.handBack;
+
+  if (boss === 'juggernaut') {
+    // Warhammer in the lead hand.
+    const hb: Vec = { x: hand.x - fdx * 14, y: hand.y - fdy * 14 };
+    const ht: Vec = { x: hand.x + fdx * 44, y: hand.y + fdy * 44 };
+    line(ctx, hb, ht, 5.2, '#4b5563');
+    line(ctx, hb, { x: hb.x + fdx * 12, y: hb.y + fdy * 12 }, 6.4, '#ef4444');
+    ctx.save();
+    ctx.translate(ht.x + fdx * 6, ht.y + fdy * 6);
+    ctx.rotate(Math.atan2(fdy, fdx));
+    roundRect(ctx, -9, -17, 22, 34, 5);
+    ctx.fillStyle = '#6b7280';
+    ctx.fill();
+    ctx.strokeStyle = '#d1d5db';
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    ctx.fillStyle = '#ef4444';
+    ctx.fillRect(-3, -17, 4, 34);
+    ctx.restore();
+    // Heavy tower shield on the back arm.
+    const sx = Math.max(rig.handBack.x, rig.elbowBack.x) + 12;
+    const sy = rig.elbowBack.y - 38;
+    roundRect(ctx, sx - 10, sy, 20, 88, 5);
+    ctx.fillStyle = '#3f4a5c';
+    ctx.fill();
+    ctx.strokeStyle = '#fb923c';
+    ctx.lineWidth = 2.8;
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(251, 146, 60, 0.8)';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(sx, sy + 4);
+    ctx.lineTo(sx, sy + 84);
+    ctx.moveTo(sx - 8, sy + 36);
+    ctx.lineTo(sx + 8, sy + 36);
+    ctx.stroke();
+    return;
+  }
+
+  if (boss === 'phantom') {
+    // Long iaido katana with a violet glow in the lead hand.
+    const guard: Vec = { x: hand.x + fdx * 4, y: hand.y + fdy * 4 };
+    const tip: Vec = { x: guard.x + fdx * 62, y: guard.y + fdy * 62 };
+    line(ctx, { x: hand.x - fdx * 10, y: hand.y - fdy * 10 }, guard, 3.4, '#2e1065');
+    line(
+      ctx,
+      { x: guard.x - fdy * 5.6, y: guard.y + fdx * 5.6 },
+      { x: guard.x + fdy * 5.6, y: guard.y - fdx * 5.6 },
+      2.2,
+      '#c4b5fd',
+    );
+    ctx.save();
+    ctx.shadowColor = '#a78bfa';
+    ctx.shadowBlur = 12;
+    line(ctx, guard, tip, 3.2, '#e9e4ff');
+    line(ctx, guard, tip, 1.2, '#ffffff');
+    ctx.restore();
+    // Short wakizashi on the back hand.
+    const g2: Vec = { x: handB.x + bdx * 4, y: handB.y + bdy * 4 };
+    const t2: Vec = { x: g2.x + bdx * 26, y: g2.y + bdy * 26 };
+    line(ctx, { x: handB.x - bdx * 6, y: handB.y - bdy * 6 }, g2, 2.6, '#2e1065');
+    line(ctx, g2, t2, 2.4, '#c4b5fd');
+    return;
+  }
+
+  // Crimson Grandmaster: glowing crimson chi orbs around both fists and flowing sash ribbons.
+  const pulse = 0.75 + 0.25 * Math.sin(time * 6);
+  for (const [h, dx, dy] of [
+    [hand, fdx, fdy],
+    [handB, bdx, bdy],
+  ] as const) {
+    const cx = h.x + dx * 4;
+    const cy = h.y + dy * 4;
+    const g = ctx.createRadialGradient(cx, cy, 1, cx, cy, 15);
+    g.addColorStop(0, `rgba(255, 190, 190, ${0.95 * pulse})`);
+    g.addColorStop(0.45, `rgba(239, 68, 68, ${0.75 * pulse})`);
+    g.addColorStop(1, 'rgba(239, 68, 68, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 15, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffe4e6';
+    ctx.beginPath();
+    ctx.arc(cx, cy, 3.4, 0, TAU);
+    ctx.fill();
+  }
+  ctx.strokeStyle = 'rgba(239, 68, 68, 0.72)';
+  ctx.lineWidth = 2.4;
+  ctx.lineCap = 'round';
+  const w1 = Math.sin(time * 7);
+  const w2 = Math.sin(time * 7 + 1.4);
+  ctx.beginPath();
+  ctx.moveTo(rig.shoulderBack.x, rig.shoulderBack.y);
+  ctx.quadraticCurveTo(
+    rig.shoulderBack.x - 18,
+    rig.shoulderBack.y + 6 + w1 * 3,
+    rig.shoulderBack.x - 34,
+    rig.shoulderBack.y + 2 + w1 * 5,
+  );
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(rig.shoulderBack.x, rig.shoulderBack.y + 2);
+  ctx.quadraticCurveTo(
+    rig.shoulderBack.x - 16,
+    rig.shoulderBack.y + 12 + w2 * 3,
+    rig.shoulderBack.x - 30,
+    rig.shoulderBack.y + 10 + w2 * 5,
+  );
+  ctx.stroke();
+}
+
+type TrailStyle = { color: string; kind: TrailKind };
+
+/**
+ * Procedural motion trails drawn during the IMPACT phase of a strike, in the
+ * hero's local rig space (units = rig units, facing +X).
+ */
+function drawStrikeTrail(
+  ctx: CanvasRenderingContext2D,
+  rig: Rig,
+  trail: TrailStyle,
+  strike: StrikeDef,
+  progress: number,
+  spin: number,
+  alphaScale = 1,
+): void {
+  if (progress < strike.windupEnd || progress > strike.impactEnd) return;
+  const u = clamp01((progress - strike.windupEnd) / Math.max(0.0001, strike.impactEnd - strike.windupEnd));
+  const alpha = Math.sin(u * Math.PI) * alphaScale;
+  if (alpha <= 0.02) return;
+  const color = trail.color;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  if (trail.kind === 'jab-streaks') {
+    // #FFD166 jab streaks trailing the lead fist.
+    const tip = rig.handTipFront;
+    const len = 34 + 18 * u;
+    for (let i = 0; i < 3; i += 1) {
+      const oy = (i - 1) * 4.2;
+      const start = { x: Math.max(rig.elbowFront.x + 4, tip.x - len * (0.75 + i * 0.18)), y: tip.y + oy * 0.6 };
+      ctx.globalAlpha = alpha * (0.85 - i * 0.2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.6 - i * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y + oy * 0.3);
+      ctx.lineTo(tip.x, tip.y + oy);
+      ctx.stroke();
+    }
+    if (strike.heavy) {
+      ctx.globalAlpha = alpha * 0.7;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4.2;
+      ctx.beginPath();
+      ctx.arc(rig.shoulderFront.x, rig.shoulderFront.y, dist(rig.shoulderFront, rig.handTipFront), -0.9, 0.7);
+      ctx.stroke();
+    }
+  } else if (trail.kind === 'crescent-arc') {
+    // #06D6A0 crescent arcs swept by the kicking leg.
+    const foot = rig.ankleFront;
+    const r = Math.max(18, dist(rig.hip, foot));
+    const angle = Math.atan2(foot.y - rig.hip.y, foot.x - rig.hip.x);
+    const sweep = Math.PI * 1.15;
+    const layers: Array<[number, number]> = [
+      [10, 0.22],
+      [6, 0.45],
+      [2.6, 0.92],
+    ];
+    for (const [width, a] of layers) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(rig.hip.x, rig.hip.y, r * (width > 6 ? 0.86 : 0.98), angle - sweep * (0.35 + u * 0.5), angle + 0.22);
+      ctx.stroke();
+    }
+    if (Math.abs(spin) > 90) {
+      ctx.globalAlpha = alpha * 0.55;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 5;
+      ctx.beginPath();
+      ctx.arc(rig.hip.x, rig.hip.y, 30, 0, TAU);
+      ctx.stroke();
+    }
+  } else if (trail.kind === 'slash-marks') {
+    // #EF476F elbow / knee slash marks.
+    const points: Vec[] = [rig.elbowBack, rig.ankleFront, rig.elbowFront];
+    for (let i = 0; i < points.length; i += 1) {
+      const p = points[i];
+      const len = 20 + i * 6;
+      ctx.globalAlpha = alpha * (0.9 - i * 0.2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3.6 - i * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(p.x - len * 0.75, p.y - len * 0.55);
+      ctx.lineTo(p.x + len * 0.35, p.y + len * 0.4);
+      ctx.moveTo(p.x - len * 0.5, p.y + len * 0.45);
+      ctx.lineTo(p.x + len * 0.55, p.y - len * 0.35);
+      ctx.stroke();
+    }
+  } else if (trail.kind === 'shockwave') {
+    // Lethwei headbutt / heavy gold shockwave rings expanding from the head.
+    const cx = rig.head.x + 5;
+    const cy = rig.head.y + 9;
+    for (let i = 0; i < 3; i += 1) {
+      const k = clamp01(u * 1.15 - i * 0.12);
+      if (k <= 0) continue;
+      ctx.globalAlpha = (1 - k) * (0.9 - i * 0.2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4.4 - i * 1.1;
+      ctx.beginPath();
+      ctx.arc(cx, cy, 8 + k * 40 + i * 6, -0.45, Math.PI + 0.45);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.6;
+    ctx.strokeStyle = '#FFE8B0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, 6 + u * 18, 0, TAU);
+    ctx.stroke();
+  } else if (trail.kind === 'rope-fist') {
+    // Dambe: glowing #F77F00 impact rings around the oversized rope-wrapped rear fist.
+    const fist = rig.handTipBack;
+    const r = Math.max(10, dist(rig.elbowBack, fist));
+    for (let i = 0; i < 2; i += 1) {
+      const k = clamp01(u * 1.1 - i * 0.15);
+      if (k <= 0) continue;
+      ctx.globalAlpha = (1 - k) * (0.95 - i * 0.3);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4.6 - i * 1.8;
+      ctx.beginPath();
+      ctx.arc(fist.x, fist.y, r * (0.5 + k * 1.3), 0, TAU);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(fist.x, fist.y, 8 + 3 * Math.sin(u * Math.PI), 0, TAU);
+    ctx.fill();
+    ctx.globalAlpha = alpha * 0.75;
+    ctx.strokeStyle = '#FFE8B0';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(fist.x - 34 * (0.4 + u * 0.6), fist.y - 2);
+    ctx.lineTo(fist.x + 6, fist.y);
+    ctx.stroke();
+  } else if (trail.kind === 'nerve-sparks') {
+    // Kalaripayattu: cyan #00F5D4 nerve-strike sparks along the kick / palm path.
+    const sparks: Vec[] = [rig.ankleFront, rig.handTipFront, rig.kneeFront];
+    for (let i = 0; i < sparks.length; i += 1) {
+      const p = sparks[i];
+      const len = 12 + 8 * u + i * 3;
+      ctx.globalAlpha = alpha * (0.95 - i * 0.22);
+      ctx.strokeStyle = i === 0 ? color : '#aefcf2';
+      ctx.lineWidth = 2.2 - i * 0.4;
+      for (let j = 0; j < 4; j += 1) {
+        const a = (j / 4) * TAU + u * 1.6 + i;
+        ctx.beginPath();
+        ctx.moveTo(p.x + Math.cos(a) * 3, p.y + Math.sin(a) * 3);
+        ctx.lineTo(p.x + Math.cos(a) * len, p.y + Math.sin(a) * len);
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#e6fffb';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.2 + u * 1.4, 0, TAU);
+      ctx.fill();
+    }
+  } else if (trail.kind === 'seismic-rings') {
+    // Bajiquan: expanding ground shockwave rings under the hero.
+    const gy = rig.anchorY;
+    for (let i = 0; i < 3; i += 1) {
+      const k = clamp01(u * 1.15 - i * 0.18);
+      if (k <= 0) continue;
+      ctx.globalAlpha = (1 - k) * (0.9 - i * 0.22);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4 - i * 0.9;
+      ctx.beginPath();
+      ctx.ellipse(-2 + k * 10, gy, 12 + k * 44 + i * 5, (12 + k * 44 + i * 5) * 0.3, 0, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.ellipse(0, gy, 10 + u * 8, 4 + u * 2.4, 0, 0, TAU);
+    ctx.fill();
+  } else if (trail.kind === 'whip-arc') {
+    // Savate: horizontal blue #3A86FF fouetté whip arcs from the boot tip.
+    const foot = rig.ankleFront;
+    const cx = rig.hip.x;
+    const cy = rig.hip.y - 6;
+    const r = Math.max(24, dist({ x: cx, y: cy }, foot) + 6);
+    const angle = Math.atan2(foot.y - cy, foot.x - cx);
+    for (const [width, spread, a] of [
+      [9, 1.0, 0.25],
+      [4.6, 0.7, 0.55],
+      [2.2, 0.45, 0.95],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy, r, r * 0.62, 0, angle - spread * (0.6 + u * 0.6), angle + spread * 0.35);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillStyle = '#9ec5ff';
+    ctx.beginPath();
+    ctx.arc(foot.x, foot.y, 3.4, 0, TAU);
+    ctx.fill();
+  } else if (trail.kind === 'scissor-arcs') {
+    // Ditangquan: two purple #8338EC arcs cutting in opposite directions.
+    for (const [foot, dir] of [
+      [rig.ankleFront, 1],
+      [rig.ankleBack, -1],
+    ] as const) {
+      const r = Math.max(20, dist(rig.hip, foot));
+      const angle = Math.atan2(foot.y - rig.hip.y, foot.x - rig.hip.x);
+      ctx.globalAlpha = alpha * 0.9;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 4.4;
+      ctx.beginPath();
+      ctx.arc(rig.hip.x, rig.hip.y, r, angle - dir * 0.9, angle + dir * 0.3, dir < 0);
+      ctx.stroke();
+      ctx.globalAlpha = alpha * 0.55;
+      ctx.strokeStyle = '#d8b4fe';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(rig.hip.x, rig.hip.y, r * 0.86, angle - dir * 0.7, angle + dir * 0.25, dir < 0);
+      ctx.stroke();
+    }
+  } else if (trail.kind === 'hammer-strikes') {
+    // Panantukan: rapid amber #FFBE0B hammer-fist and elbow chop marks.
+    const points: Array<[Vec, number]> = [
+      [rig.handBack, -1],
+      [rig.elbowFront, 1],
+      [rig.handFront, -1],
+    ];
+    for (let i = 0; i < points.length; i += 1) {
+      const [p, dir] = points[i];
+      const len = 16 + i * 4;
+      ctx.globalAlpha = alpha * (0.92 - i * 0.2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3.6 - i * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(p.x - 10, p.y - len * 0.8);
+      ctx.lineTo(p.x + 8 * dir + u * 6, p.y + len * 0.45);
+      ctx.stroke();
+    }
+  } else {
+    // #118AB2 translucent fist afterimages along the punch path.
+    const from = rig.handFront;
+    const to = rig.handTipFront;
+    const count = 6;
+    for (let i = 1; i <= count; i += 1) {
+      const k = i / (count + 1);
+      const px = to.x - (to.x - from.x) * k - k * 14;
+      const py = to.y - (to.y - from.y) * k - k * 3;
+      const rr = 5.6 + k * 1.8;
+      ctx.globalAlpha = alpha * (0.16 + k * 0.24);
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(px, py, rr, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = alpha * (0.4 + k * 0.45);
+      ctx.strokeStyle = '#7dd3fc';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(px, py, rr, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(from.x - 16, from.y - 2);
+    ctx.lineTo(to.x, to.y);
+    ctx.stroke();
+    // Back-fist echo.
+    ctx.globalAlpha = alpha * 0.5;
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.arc(rig.handBack.x - 10, rig.handBack.y, 5, 0, TAU);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function floatColor(kind: FloatKind): string {
+  switch (kind) {
+    case 'crit':
+      return '#ffd166';
+    case 'gold':
+      return '#f5c451';
+    case 'splash':
+      return '#06D6A0';
+    case 'bleed':
+      return '#ff6b8b';
+    case 'parry':
+      return '#38bdf8';
+    case 'info':
+      return '#cbd5e1';
+    case 'execute':
+      return '#bae6fd';
+    case 'reflect':
+      return '#F4A261';
+    case 'counter':
+      return '#ffd166';
+    case 'gem':
+      return '#f0abfc';
+    case 'advantage':
+      return '#ffe066';
+    default:
+      return '#f8fafc';
+  }
+}
+
+/** rgba() string from a #rrggbb colour or an "rgb(r, g, b)" string (e.g. mixHex output). */
+function hexAlpha(color: string, alpha: number): string {
+  if (color.startsWith('rgb')) return color.replace('rgb(', 'rgba(').replace(')', `, ${alpha})`);
+  return rgba(color, alpha);
+}
+
+/**
+ * Canvas 2D renderer for the combat lane. It reads one GameView per frame and
+ * keeps no game state of its own beyond canvas size.
+ */
+export class CombatRenderer {
+  private readonly ctx: CanvasRenderingContext2D;
+  private width = 0;
+  private height = 0;
+  private dpr = 1;
+  private readonly stars: Star[] = [];
+
+  constructor(canvas: HTMLCanvasElement) {
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context is not available');
+    this.ctx = ctx;
+
+    let seed = 1234567;
+    const rand = () => {
+      seed = (seed * 1664525 + 1013904223) % 4294967296;
+      return seed / 4294967296;
+    };
+    for (let i = 0; i < 28; i += 1) {
+      this.stars.push({
+        x: rand(),
+        y: rand(),
+        size: 0.6 + rand() * 1.2,
+        phase: rand() * TAU,
+      });
+    }
+  }
+
+  resize(width: number, height: number, dpr: number): void {
+    if (width <= 0 || height <= 0) return;
+    this.width = width;
+    this.height = height;
+    this.dpr = dpr;
+    this.ctx.canvas.width = Math.max(1, Math.round(width * dpr));
+    this.ctx.canvas.height = Math.max(1, Math.round(height * dpr));
+  }
+
+  render(view: GameView): void {
+    if (this.width <= 0 || this.height <= 0) return;
+    const { ctx, width, height } = this;
+    // World-px lane scale: 330 world px fill the canvas height. Rig height H = 100
+    // units is drawn at 100 world px, so spec reach values (60-95 px) match the
+    // figure proportions and queued enemies do not pile on top of each other.
+    const laneScale = height / 330;
+    const rigScale = laneScale;
+    const heroX = width * BALANCE.heroAnchorX;
+    const groundY = height * 0.83;
+
+    ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    ctx.clearRect(0, 0, width, height);
+
+    // 5-Wave Combat Zone tint: blends smoothly from the old zone colour to the new one.
+    const zoneTint = mixHex(view.zone.tintFrom, view.zone.tint, view.zone.blend);
+    this.drawSky(view.time, zoneTint);
+    const scrollPx = view.scroll * laneScale;
+    this.drawFar(scrollPx, zoneTint);
+    this.drawMid(scrollPx, zoneTint);
+    this.drawGround(scrollPx, view.phase === 'RUNNING', view.time, zoneTint);
+
+    const shakeAmount = view.shake > 0.001 ? Math.pow(view.shake, 1.4) : 0;
+    const amp = Math.min(1.4, laneScale);
+    const shakeX = Math.sin(view.time * 93 + 1.3) * shakeAmount * 7 * amp;
+    const shakeY = Math.cos(view.time * 71) * shakeAmount * 5.5 * amp;
+
+    ctx.save();
+    ctx.translate(shakeX, shakeY);
+
+    // Corpses (farthest first), then living enemies back-to-front, then the hero.
+    for (const corpse of view.corpses) {
+      this.drawEnemy(view, corpse, heroX, groundY, rigScale, laneScale);
+    }
+    for (let i = view.enemies.length - 1; i >= 0; i -= 1) {
+      this.drawEnemy(view, view.enemies[i], heroX, groundY, rigScale, laneScale, i === 0);
+    }
+    this.drawHero(view, heroX, groundY, rigScale);
+    if (view.boss?.telegraph) this.drawBossTelegraph(view, heroX, groundY, laneScale, rigScale);
+    if (view.executeFlash > 0.001) this.drawExecuteSlash(view, groundY);
+    this.drawFloats(view, heroX, groundY, laneScale);
+    this.drawParticles(view, heroX, groundY, laneScale);
+    ctx.restore();
+
+    this.drawOverlay(view);
+  }
+
+  // ------------------------------------------------------------ background
+
+  private drawSky(time: number, tint: string): void {
+    const { ctx, width, height } = this;
+    const horizon = height * 0.85;
+    const sky = ctx.createLinearGradient(0, 0, 0, horizon);
+    sky.addColorStop(0, '#070b1a');
+    sky.addColorStop(0.45, '#121c3a');
+    sky.addColorStop(0.78, '#3a2b55');
+    sky.addColorStop(1, '#7a4258');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, width, horizon);
+
+    // Zone tint wash: shifts smoothly during a 5-wave Zone Shift.
+    const wash = ctx.createLinearGradient(0, 0, 0, horizon);
+    wash.addColorStop(0, hexAlpha(tint, 0.2));
+    wash.addColorStop(0.55, hexAlpha(tint, 0.08));
+    wash.addColorStop(1, hexAlpha(tint, 0.2));
+    ctx.fillStyle = wash;
+    ctx.fillRect(0, 0, width, horizon);
+
+    ctx.fillStyle = '#cfe0ff';
+    for (const star of this.stars) {
+      ctx.globalAlpha = 0.3 + 0.35 * Math.sin(time * 1.4 + star.phase);
+      ctx.beginPath();
+      ctx.arc(star.x * width, star.y * height * 0.5, star.size, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+
+    const sunX = width * 0.74;
+    const sunY = height * 0.23;
+    const sunR = height * 0.085;
+    const glow = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 3.2);
+    glow.addColorStop(0, 'rgba(255, 201, 128, 0.55)');
+    glow.addColorStop(0.4, 'rgba(255, 160, 110, 0.18)');
+    glow.addColorStop(1, 'rgba(255, 160, 110, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR * 3.2, 0, TAU);
+    ctx.fill();
+    ctx.fillStyle = '#ffd08a';
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, sunR, 0, TAU);
+    ctx.fill();
+  }
+
+  private drawFar(scrollPx: number, tint: string): void {
+    const { ctx, width, height } = this;
+    const s = scrollPx * 0.14;
+    const baseY = height * 0.83 - height * 0.09;
+    const period = Math.max(96, width * 0.26);
+    const heights = [0.2, 0.33, 0.24, 0.39, 0.17, 0.29];
+    const startIndex = Math.floor(s / period);
+    const offset = -mod(s, period);
+    const count = Math.ceil(width / period) + 2;
+
+    for (let k = 0; k < count; k += 1) {
+      const index = startIndex + k;
+      const h = heights[mod(index, heights.length)] * height;
+      const x0 = offset + k * period;
+      const peakX = x0 + period * 0.5;
+      const peakY = baseY - h;
+      ctx.fillStyle = '#1c2748';
+      ctx.beginPath();
+      ctx.moveTo(x0 - 2, baseY + 2);
+      ctx.lineTo(peakX, peakY);
+      ctx.lineTo(x0 + period + 2, baseY + 2);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(190, 210, 255, 0.16)';
+      ctx.beginPath();
+      ctx.moveTo(peakX, peakY);
+      ctx.lineTo(peakX - period * 0.09, peakY + h * 0.24);
+      ctx.lineTo(peakX - period * 0.01, peakY + h * 0.17);
+      ctx.lineTo(peakX + period * 0.07, peakY + h * 0.27);
+      ctx.closePath();
+      ctx.fill();
+    }
+
+    // Zone-tinted haze over the far hills near the horizon.
+    const haze = ctx.createLinearGradient(0, baseY - height * 0.42, 0, baseY + 2);
+    haze.addColorStop(0, hexAlpha(tint, 0));
+    haze.addColorStop(1, hexAlpha(tint, 0.16));
+    ctx.fillStyle = haze;
+    ctx.fillRect(0, baseY - height * 0.42, width, height * 0.42 + 2);
+  }
+
+  private drawMid(scrollPx: number, tint: string): void {
+    const { ctx, width, height } = this;
+    const s = scrollPx * 0.42;
+    const groundY = height * 0.83;
+    const ridgeY = (x: number): number => {
+      const wx = x + s;
+      return (
+        groundY -
+        height * 0.115 -
+        Math.sin(wx * 0.0075) * height * 0.042 -
+        Math.sin(wx * 0.019 + 1.7) * height * 0.018
+      );
+    };
+
+    const fill = ctx.createLinearGradient(0, groundY - height * 0.2, 0, groundY);
+    fill.addColorStop(0, '#141e38');
+    fill.addColorStop(1, '#0b1222');
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY + 1);
+    for (let x = 0; x <= width + 16; x += 16) ctx.lineTo(x, ridgeY(x));
+    ctx.lineTo(width, groundY + 1);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.strokeStyle = 'rgba(120, 150, 220, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let x = 0; x <= width + 16; x += 16) {
+      if (x === 0) ctx.moveTo(0, ridgeY(0));
+      else ctx.lineTo(x, ridgeY(x));
+    }
+    ctx.stroke();
+
+    // Zone tint hugging the mid ridge.
+    const glow = ctx.createLinearGradient(0, groundY - height * 0.17, 0, groundY);
+    glow.addColorStop(0, hexAlpha(tint, 0));
+    glow.addColorStop(1, hexAlpha(tint, 0.14));
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, groundY - height * 0.17, width, height * 0.17);
+  }
+
+  private drawGround(scrollPx: number, running: boolean, time: number, tint: string): void {
+    const { ctx, width, height } = this;
+    const groundY = height * 0.83;
+
+    if (running) {
+      ctx.save();
+      ctx.lineCap = 'round';
+      for (const streak of SPEED_STREAKS) {
+        const range = width + 240;
+        const x = width + 120 - mod(scrollPx * streak.speed + width * streak.shift, range);
+        const y = height * streak.y;
+        ctx.strokeStyle = `rgba(190, 215, 255, ${streak.alpha})`;
+        ctx.lineWidth = 1.5;
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + streak.len, y);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+
+    const fill = ctx.createLinearGradient(0, groundY, 0, height);
+    fill.addColorStop(0, '#0c1324');
+    fill.addColorStop(1, '#04070e');
+    ctx.fillStyle = fill;
+    ctx.fillRect(0, groundY, width, height - groundY);
+
+    // Zone tint on the training floor.
+    ctx.fillStyle = hexAlpha(tint, 0.1);
+    ctx.fillRect(0, groundY, width, height - groundY);
+
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.09)';
+    ctx.fillRect(0, groundY - 3, width, 4);
+    ctx.strokeStyle = '#9fb9ee';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    ctx.lineTo(width, groundY);
+    ctx.stroke();
+
+    const step = 44;
+    const offset = mod(scrollPx, step);
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
+    for (let x = offset - step; x < width + step; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, groundY + 9);
+      ctx.lineTo(x - 10, groundY + 21);
+      ctx.stroke();
+    }
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.1)';
+    for (let x = offset - step * 0.5; x < width + step; x += step) {
+      const bob = Math.sin(time * 4 + x * 0.02) * 1.2;
+      ctx.beginPath();
+      ctx.moveTo(x, groundY + 25 + bob);
+      ctx.lineTo(x - 6, groundY + 33 + bob);
+      ctx.stroke();
+    }
+  }
+
+  // -------------------------------------------------------------- figures
+
+  private drawHero(view: GameView, heroX: number, groundY: number, rigScale: number): void {
+    const style = STYLE_BY_ID[view.styleId];
+    const weapon = WEAPON_BY_ID[view.weaponId];
+    const hero = view.hero;
+    let pose: JointPose;
+    let activeStrike: StrikeDef | null = null;
+    if (hero.attack) {
+      activeStrike = hero.attack.strike;
+      pose = sampleStrikePose(style.idle, hero.attack.strike, hero.attack.progress);
+    } else if (view.phase === 'RUNNING') {
+      pose = runPose(view.time * 9.5);
+    } else if (hero.tapAnim > 0) {
+      const progress = 1 - hero.tapAnim / hero.tapDuration;
+      activeStrike = style.strikes[0];
+      pose = sampleStrikePose(style.idle, style.strikes[0], clamp01(progress));
+    } else {
+      pose = sampleIdlePose(style.idle, view.time);
+    }
+    if (hero.flinch > 0) pose = applyFlinch(pose, hero.flinch);
+    const rig = computeRig(pose);
+
+    // Current attack progress (auto attack or tap strike) feeds the weapon animation.
+    const tapProgress = !hero.attack && hero.tapAnim > 0 ? clamp01(1 - hero.tapAnim / hero.tapDuration) : null;
+    const strikeProgress = hero.attack ? hero.attack.progress : tapProgress;
+
+    // Dojo Chi Aura behind the hero (escalates with Dan rank).
+    this.drawChiAura(view, heroX, groundY, rigScale, rig);
+
+    this.drawFigure(rig, {
+      x: heroX,
+      groundY,
+      scale: rigScale,
+      facing: 1,
+      colors: { ...HERO_COLORS, accent: style.accent },
+      weapon,
+      weaponAnim: { time: view.time, progress: strikeProgress, strike: activeStrike, trailColor: activeStrike?.trailColor || style.trailColor },
+      time: view.time,
+    });
+
+    // Motion trails during the IMPACT phase: the strike's own colour/kind, plus a
+    // secondary hybrid trail (alternating punch streaks / kick arcs, elbow slashes /
+    // headbutt shockwaves, fist afterimages / sweep arcs).
+    const trailsFor = (strike: StrikeDef): TrailStyle[] => {
+      const primary: TrailStyle = {
+        color: strike.trailColor || style.trailColor,
+        kind: strike.trailKind || style.trailKind,
+      };
+      if (!style.hybrid || !style.hybridTrails) return [primary];
+      const secondary = style.hybridTrails.find((t) => t.kind !== primary.kind);
+      return secondary ? [primary, secondary] : [primary];
+    };
+    const hipScreenY = groundY - rig.anchorY * rigScale;
+    const ctx = this.ctx;
+
+    // Exotic style accents: Dambe rope-wrapped rear fist, Savate glowing boot tips.
+    if (style.abilities.launch || style.abilities.savateBonus) {
+      ctx.save();
+      ctx.translate(heroX, hipScreenY);
+      ctx.scale(rigScale, rigScale);
+      if (style.abilities.launch) {
+        const fist = rig.handTipBack;
+        ctx.shadowColor = '#F77F00';
+        ctx.shadowBlur = 14;
+        ctx.fillStyle = '#F77F00';
+        ctx.beginPath();
+        ctx.arc(fist.x, fist.y, 8.6, 0, TAU);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#FFE8B0';
+        ctx.lineWidth = 1.4;
+        for (let i = -1; i <= 1; i += 1) {
+          ctx.beginPath();
+          ctx.moveTo(fist.x - 6, fist.y + i * 3.4);
+          ctx.lineTo(fist.x + 6, fist.y + i * 3.4 - 1.4);
+          ctx.stroke();
+        }
+        ctx.fillStyle = '#FFD9A0';
+        ctx.beginPath();
+        ctx.arc(fist.x + 2.4, fist.y - 2.2, 2, 0, TAU);
+        ctx.fill();
+      }
+      if (style.abilities.savateBonus) {
+        for (const foot of [rig.toeFront, rig.toeBack]) {
+          ctx.shadowColor = '#3A86FF';
+          ctx.shadowBlur = 12;
+          ctx.fillStyle = '#3A86FF';
+          ctx.beginPath();
+          ctx.arc(foot.x, foot.y, 3.8, 0, TAU);
+          ctx.fill();
+          ctx.shadowBlur = 0;
+          ctx.fillStyle = '#cfe0ff';
+          ctx.beginPath();
+          ctx.arc(foot.x, foot.y, 1.6, 0, TAU);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    if (activeStrike && !hero.attack) {
+      const progress = 1 - hero.tapAnim / hero.tapDuration;
+      if (progress >= activeStrike.windupEnd && progress <= activeStrike.impactEnd) {
+        ctx.save();
+        ctx.translate(heroX, hipScreenY);
+        ctx.scale(rigScale, rigScale);
+        trailsFor(activeStrike).forEach((t, i) =>
+          drawStrikeTrail(ctx, rig, t, activeStrike, progress, pose.spin, i === 0 ? 1 : 0.8),
+        );
+        ctx.restore();
+      }
+    }
+    const autoAttack = hero.attack;
+    if (autoAttack) {
+      ctx.save();
+      ctx.translate(heroX, hipScreenY);
+      ctx.scale(rigScale, rigScale);
+      trailsFor(autoAttack.strike).forEach((t, i) =>
+        drawStrikeTrail(ctx, rig, t, autoAttack.strike, autoAttack.progress, pose.spin, i === 0 ? 1 : 0.8),
+      );
+      ctx.restore();
+    }
+
+    // Weapon IMPACT effects.
+    if (activeStrike && strikeProgress !== null && strikeProgress >= activeStrike.windupEnd && strikeProgress <= activeStrike.impactEnd) {
+      const u = clamp01((strikeProgress - activeStrike.windupEnd) / Math.max(0.0001, activeStrike.impactEnd - activeStrike.windupEnd));
+      const alpha = Math.sin(u * Math.PI);
+
+      if (weapon.draw.kind === 'blade' && alpha > 0.02) {
+        // Katana: sharp white-blue crescent slash trails on IMPACT.
+        ctx.save();
+        ctx.translate(heroX, hipScreenY);
+        ctx.scale(rigScale, rigScale);
+        ctx.lineCap = 'round';
+        const cx = rig.shoulderFront.x;
+        const cy = rig.shoulderFront.y;
+        const r = Math.max(26, dist(rig.shoulderFront, rig.handTipFront) + 8);
+        const endAngle = Math.atan2(rig.handTipFront.y - cy, rig.handTipFront.x - cx);
+        const a0 = endAngle - 2.1 * (0.35 + u * 0.65);
+        const layers: Array<[number, string, number, number]> = [
+          [11, 'rgba(125, 211, 252, 0.28)', 1, 1],
+          [5.5, 'rgba(186, 230, 253, 0.62)', 1, 1],
+          [2.2, '#ffffff', 1, 1],
+          [2.6, 'rgba(186, 230, 253, 0.75)', 0.9, 0.8],
+        ];
+        for (const [lw, col, a, rr] of layers) {
+          ctx.globalAlpha = alpha * a;
+          ctx.strokeStyle = col;
+          ctx.lineWidth = lw;
+          ctx.beginPath();
+          ctx.arc(cx, cy, r * rr, a0, endAngle + 0.12);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+
+      if (weapon.draw.kind === 'brass') {
+        // Brass Knuckles: wider impact shockwave rings at the fist.
+        const k = clamp01((u - 0.1) / 0.9);
+        if (k > 0) {
+          const px = heroX + rig.handTipFront.x * rigScale;
+          const py = hipScreenY + rig.handTipFront.y * rigScale;
+          ctx.save();
+          for (let i = 0; i < 2; i += 1) {
+            const radius = (10 + k * 34 + i * 12) * rigScale;
+            ctx.globalAlpha = (1 - k) * (i === 0 ? 0.95 : 0.6);
+            ctx.strokeStyle = i === 0 ? '#F4A261' : '#FFE8B0';
+            ctx.lineWidth = (i === 0 ? 4 : 2.4) * rigScale;
+            ctx.beginPath();
+            ctx.arc(px, py, radius, 0, TAU);
+            ctx.stroke();
+          }
+          ctx.restore();
+        }
+      }
+    }
+    if (hero.counterAnim > 0) {
+      const k = hero.counterAnim / Math.max(0.01, hero.counterDuration);
+      ctx.save();
+      ctx.translate(heroX, hipScreenY);
+      ctx.scale(rigScale, rigScale);
+      ctx.lineCap = 'round';
+      for (let i = 0; i < 3; i += 1) {
+        const off = i * 6 + 4;
+        ctx.globalAlpha = 0.55 * k;
+        ctx.fillStyle = style.trailColor;
+        ctx.beginPath();
+        ctx.arc(rig.handTipFront.x - off, rig.handTipFront.y - 2 + i * 3, 5.4, 0, TAU);
+        ctx.fill();
+        ctx.globalAlpha = 0.8 * k;
+        ctx.strokeStyle = '#7dd3fc';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(rig.shoulderFront.x + 6, rig.shoulderFront.y, 15 + i * 7, -0.8, 0.5);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+    if (hero.counterAnim === 0 && view.phase === 'COMBAT' && !hero.attack) {
+      // Idle guard shimmer in the style's trail colour keeps the style readable.
+      const ctx2 = this.ctx;
+      ctx2.save();
+      ctx2.globalAlpha = 0.25 + 0.1 * Math.sin(view.time * 3);
+      ctx2.fillStyle = style.trailColor;
+      ctx2.beginPath();
+      ctx2.arc(heroX + rig.handTipFront.x * rigScale, hipScreenY + rig.handTipFront.y * rigScale, 2.4, 0, TAU);
+      ctx2.fill();
+      ctx2.restore();
+    }
+  }
+
+  /**
+   * Dojo Chi Aura: a soft pulsing glow and ring around the hero's feet and
+   * shoulders. Faint white at 1st Dan, cyan at 3rd Dan, gold at 5th Dan+.
+   */
+  private drawChiAura(view: GameView, heroX: number, groundY: number, rigScale: number, rig: Rig): void {
+    const rank = Math.max(0, Math.floor(view.danRank || 0));
+    if (rank <= 0) return;
+    const { ctx } = this;
+    const tier = rank >= 5 ? 2 : rank >= 3 ? 1 : 0;
+    const color = tier === 2 ? '#facc15' : tier === 1 ? '#22d3ee' : '#e2e8f0';
+    const strength = Math.min(1, 0.4 + rank * 0.09);
+    const pulse = 0.75 + 0.25 * Math.sin(view.time * (2.6 + tier * 0.6));
+    const hipY = groundY - rig.anchorY * rigScale;
+    const shoulderX = heroX + rig.shoulderFront.x * rigScale * 0.35;
+    const shoulderY = hipY + rig.shoulderFront.y * rigScale;
+
+    ctx.save();
+    // Feet: pulsing ground rings.
+    const ringCount = 1 + tier + (rank >= 8 ? 1 : 0);
+    for (let i = 0; i < ringCount; i += 1) {
+      const phase = (view.time * (0.5 + tier * 0.12) + i / ringCount) % 1;
+      const rx = (26 + phase * (26 + tier * 10)) * rigScale;
+      const ry = rx * 0.3;
+      ctx.globalAlpha = (1 - phase) * strength * 0.85;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = (2.6 - tier * 0.4) * rigScale;
+      ctx.beginPath();
+      ctx.ellipse(heroX, groundY + 2, rx, ry, 0, 0, TAU);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = strength * 0.42 * pulse;
+    const footGlow = ctx.createRadialGradient(heroX, groundY, 2, heroX, groundY, 46 * rigScale);
+    footGlow.addColorStop(0, rgba(color, 0.75));
+    footGlow.addColorStop(1, rgba(color, 0));
+    ctx.fillStyle = footGlow;
+    ctx.beginPath();
+    ctx.ellipse(heroX, groundY, 46 * rigScale, 14 * rigScale, 0, 0, TAU);
+    ctx.fill();
+
+    // Shoulders: soft halo with orbiting chi dots.
+    const haloR = 46 * rigScale;
+    const halo = ctx.createRadialGradient(shoulderX, shoulderY, 2, shoulderX, shoulderY, haloR);
+    halo.addColorStop(0, rgba(color, 0.36 + 0.1 * tier));
+    halo.addColorStop(0.55, rgba(color, 0.12));
+    halo.addColorStop(1, rgba(color, 0));
+    ctx.globalAlpha = strength * pulse;
+    ctx.fillStyle = halo;
+    ctx.beginPath();
+    ctx.arc(shoulderX, shoulderY, haloR, 0, TAU);
+    ctx.fill();
+
+    const orbitCount = 2 + tier * 2;
+    for (let i = 0; i < orbitCount; i += 1) {
+      const angle = view.time * (1.1 + tier * 0.35) + (i / orbitCount) * TAU;
+      const ox = shoulderX + Math.cos(angle) * 34 * rigScale;
+      const oy = shoulderY + Math.sin(angle) * 17 * rigScale;
+      ctx.globalAlpha = strength * (0.55 + 0.35 * Math.sin(view.time * 6 + i * 1.7));
+      ctx.fillStyle = tier === 0 ? '#ffffff' : tier === 1 ? '#a5f3fc' : '#fef08a';
+      ctx.beginPath();
+      ctx.arc(ox, oy, (1.8 + tier * 0.6) * rigScale, 0, TAU);
+      ctx.fill();
+    }
+    if (tier >= 2) {
+      // 5th Dan+: thin gold shoulder arc.
+      ctx.globalAlpha = strength * 0.55 * pulse;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.2 * rigScale;
+      ctx.beginPath();
+      ctx.arc(shoulderX, shoulderY, 30 * rigScale, -2.5, -0.65);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  /**
+   * Draw one style pose into a small preview canvas (Styles tab modal).
+   * `progress` = null shows the living idle stance, 0..1 plays the first strike.
+   */
+  renderPosePreview(styleId: StyleId, progress: number | null, sizeCss = 260): void {
+    const style = STYLE_BY_ID[styleId];
+    if (!style) return;
+    const ctx = this.ctx;
+    const dpr = Math.min(typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1, 3);
+    const w = sizeCss;
+    const h = Math.round(sizeCss * 0.78);
+    ctx.canvas.width = Math.max(1, Math.round(w * dpr));
+    ctx.canvas.height = Math.max(1, Math.round(h * dpr));
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+    const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
+    const strike = style.strikes[0];
+    const pose = progress === null ? sampleIdlePose(style.idle, now) : sampleStrikePose(style.idle, strike, progress);
+    const rig = computeRig(pose);
+    const scale = h / 150;
+    const groundY = h * 0.9;
+    const heroX = w * 0.42;
+
+    ctx.fillStyle = 'rgba(9, 14, 28, 0.65)';
+    ctx.fillRect(0, 0, w, h);
+    const glow = ctx.createRadialGradient(heroX, groundY - 40 * scale, 4, heroX, groundY - 40 * scale, 120 * scale);
+    glow.addColorStop(0, rgba(style.trailColor, 0.16));
+    glow.addColorStop(1, rgba(style.trailColor, 0));
+    ctx.fillStyle = glow;
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.28)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(0, groundY);
+    ctx.lineTo(w, groundY);
+    ctx.stroke();
+
+    this.drawFigure(rig, {
+      x: heroX,
+      groundY,
+      scale,
+      facing: 1,
+      colors: { ...HERO_COLORS, accent: style.accent },
+      time: now,
+      strokeMult: 1.05,
+    });
+
+    // Exotic accents (same as the combat lane): rope-wrapped rear fist, boot glows.
+    if (style.abilities.launch || style.abilities.savateBonus) {
+      ctx.save();
+      ctx.translate(heroX, groundY - rig.anchorY * scale);
+      ctx.scale(scale, scale);
+      if (style.abilities.launch) {
+        const fist = rig.handTipBack;
+        ctx.fillStyle = '#F77F00';
+        ctx.beginPath();
+        ctx.arc(fist.x, fist.y, 8.6, 0, TAU);
+        ctx.fill();
+        ctx.strokeStyle = '#FFE8B0';
+        ctx.lineWidth = 1.4;
+        for (let i = -1; i <= 1; i += 1) {
+          ctx.beginPath();
+          ctx.moveTo(fist.x - 6, fist.y + i * 3.4);
+          ctx.lineTo(fist.x + 6, fist.y + i * 3.4 - 1.4);
+          ctx.stroke();
+        }
+      }
+      if (style.abilities.savateBonus) {
+        for (const foot of [rig.toeFront, rig.toeBack]) {
+          ctx.fillStyle = '#3A86FF';
+          ctx.beginPath();
+          ctx.arc(foot.x, foot.y, 3.8, 0, TAU);
+          ctx.fill();
+          ctx.fillStyle = '#cfe0ff';
+          ctx.beginPath();
+          ctx.arc(foot.x, foot.y, 1.6, 0, TAU);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    }
+
+    if (progress !== null) {
+      const hipScreenY = groundY - rig.anchorY * scale;
+      ctx.save();
+      ctx.translate(heroX, hipScreenY);
+      ctx.scale(scale, scale);
+      drawStrikeTrail(
+        ctx,
+        rig,
+        { color: strike.trailColor || style.trailColor, kind: strike.trailKind || style.trailKind },
+        strike,
+        progress,
+        pose.spin,
+      );
+      ctx.restore();
+    }
+  }
+
+  private drawEnemy(
+    view: GameView,
+    enemy: EnemyView,
+    heroX: number,
+    groundY: number,
+    rigScale: number,
+    laneScale: number,
+    showName = false,
+  ): void {
+    const archetype = ENEMY_BY_ID[enemy.archetype];
+    const bossArch = enemy.boss ? BOSS_BY_ID[enemy.boss] : null;
+    const idlePose = bossArch ? bossArch.idle : archetype.idle;
+    const knockedPose = bossArch ? bossArch.knocked : archetype.knocked;
+    // During the telegraph the boss freezes in its exaggerated windup pose.
+    const telegraphing = Boolean(bossArch && view.boss?.telegraph && view.enemy?.uid === enemy.uid);
+    let pose: JointPose;
+    if (enemy.dying) {
+      pose = knockedPose;
+    } else if (telegraphing && bossArch) {
+      pose = sampleStrikePose(idlePose, bossArch.heavy, bossArch.heavy.windupEnd);
+    } else if (enemy.stunned > 0) {
+      pose = { ...idlePose, torsoLean: idlePose.torsoLean - 12, head: idlePose.head - 14 };
+    } else if (!bossArch && enemy.attack) {
+      pose = sampleStrikePose(idlePose, enemy.attack.strike, enemy.attack.progress);
+    } else if (view.phase === 'RUNNING' || enemy.charging) {
+      pose = runPose(enemy.walkCycle + view.time * 8);
+    } else {
+      pose = sampleIdlePose(idlePose, view.time + 1.4, enemy.uid * 0.7);
+    }
+    if (!enemy.dying && enemy.hitFlash > 0.05) {
+      pose = applyFlinch(pose, Math.min(1, enemy.hitFlash * 0.55));
+    }
+    const rig = computeRig(pose);
+    const flash = enemy.dying ? 0 : clamp01(enemy.hitFlash);
+    const baseNear = bossArch ? bossArch.near : archetype.near;
+    const baseFar = bossArch ? bossArch.far : archetype.far;
+    const baseHead = bossArch ? bossArch.head : archetype.head;
+    const accent = bossArch ? bossArch.accent : archetype.accent;
+    const near = mixHex(baseNear, '#ffffff', flash * 0.85);
+    const far = mixHex(shade(baseFar, 0.8), '#ffffff', flash * 0.75);
+    const head = mixHex(baseHead, '#ffffff', flash * 0.85);
+    const screenX = heroX + enemy.distance * laneScale;
+    const enemyRigScale = rigScale * enemy.scale;
+
+    this.drawFigure(rig, {
+      x: screenX,
+      groundY,
+      scale: enemyRigScale,
+      facing: -1,
+      colors: { near, far, head, accent },
+      enemyWeapon: bossArch ? 'none' : archetype.weapon,
+      boss: enemy.boss,
+      strokeMult: bossArch ? BOSS_STROKE_MULT : archetype.strokeMult,
+      glow: enemy.dying ? undefined : bossArch ? bossArch.glow : archetype.glow,
+      time: view.time,
+      rotate: enemy.dying ? enemy.rot : 0,
+      offsetY: enemy.y,
+      groundShadow: !enemy.dying,
+    });
+
+    // Crimson Grandmaster: glowing red Chi Reflection Aura ring.
+    if (!enemy.dying && bossArch?.chiAura && view.boss?.auraActive) {
+      const hipScreenY = groundY - rig.anchorY * enemyRigScale;
+      const cx = screenX;
+      const cy = hipScreenY - 16 * enemyRigScale;
+      const r = 58 * enemyRigScale;
+      const ctx = this.ctx;
+      const pulse = 0.72 + 0.28 * Math.sin(view.time * 6);
+      ctx.save();
+      const g = ctx.createRadialGradient(cx, cy, r * 0.25, cx, cy, r);
+      g.addColorStop(0, 'rgba(239, 68, 68, 0)');
+      g.addColorStop(0.72, `rgba(239, 68, 68, ${0.16 * pulse})`);
+      g.addColorStop(1, `rgba(239, 68, 68, ${0.42 * pulse})`);
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, TAU);
+      ctx.fill();
+      ctx.globalAlpha = 0.9;
+      ctx.strokeStyle = '#ef4444';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r, 0, TAU);
+      ctx.stroke();
+      ctx.strokeStyle = '#fecaca';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([10, 8]);
+      ctx.lineDashOffset = -view.time * 30;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r - 6, 0, TAU);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.globalAlpha = 1;
+      ctx.font = '800 9px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = 'rgba(4, 7, 15, 0.8)';
+      ctx.strokeText('CHI REFLECTION', cx, cy - r - 3);
+      ctx.fillStyle = '#fca5a5';
+      ctx.fillText('CHI REFLECTION', cx, cy - r - 3);
+      ctx.restore();
+    }
+
+    // Stage Bosses use the top Boss Health Bar instead of a nameplate over the head.
+    if (!enemy.dying && !bossArch) {
+      const hipScreenY = groundY - rig.anchorY * enemyRigScale;
+      const headTop = hipScreenY - 82 * enemyRigScale;
+      this.drawEnemyHud(enemy, screenX, headTop, archetype.strokeMult, showName);
+    }
+  }
+
+  private drawFigure(rig: Rig, opts: FigureOptions): void {
+    const { ctx } = this;
+    const { x, groundY, scale, facing, colors } = opts;
+    const hipScreenY = groundY - rig.anchorY * scale + (opts.offsetY ?? 0) * scale;
+    const mult = opts.strokeMult ?? 1;
+
+    if (opts.groundShadow !== false) {
+      ctx.save();
+      ctx.globalAlpha = opts.offsetY && opts.offsetY < -6 ? 0.12 : 0.3;
+      ctx.fillStyle = '#000000';
+      ctx.beginPath();
+      ctx.ellipse(x, groundY + 3, 27 * scale, 5 * scale, 0, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Archetype aura (Shadow Assassin / Acrobat): pulsing glow behind the body.
+    if (opts.glow) {
+      ctx.save();
+      const pulse = 0.55 + 0.25 * Math.sin(opts.time * 5 + opts.x * 0.03);
+      const gx = x;
+      const gy = hipScreenY - 16 * scale;
+      const gr = 78 * scale;
+      const g = ctx.createRadialGradient(gx, gy, gr * 0.1, gx, gy, gr);
+      g.addColorStop(0, rgba(opts.glow, 0.34 * pulse));
+      g.addColorStop(0.55, rgba(opts.glow, 0.14 * pulse));
+      g.addColorStop(1, rgba(opts.glow, 0));
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.arc(gx, gy, gr, 0, TAU);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    ctx.save();
+    ctx.translate(x, hipScreenY);
+    if (opts.rotate) ctx.rotate(opts.rotate * DEG);
+    ctx.scale(facing * scale, scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Back limbs.
+    limb(ctx, [rig.hipBack, rig.kneeBack, rig.ankleBack, rig.toeBack], [5.2 * mult, 4.8 * mult, 3.6 * mult], colors.far);
+    limb(
+      ctx,
+      [rig.shoulderBack, rig.elbowBack, rig.handBack, rig.handTipBack],
+      [4.4 * mult, 4.0 * mult, 3.2 * mult],
+      colors.far,
+    );
+
+    // Torso and neck.
+    line(ctx, rig.hip, rig.neck, 5.8 * mult, colors.near);
+    line(ctx, rig.neck, rig.head, 4.6 * mult, colors.near);
+
+    // Head.
+    ctx.beginPath();
+    ctx.arc(rig.head.x, rig.head.y, rig.headRadius * (mult > 1.2 ? 1.04 : 1), 0, TAU);
+    ctx.fillStyle = colors.head;
+    ctx.fill();
+
+    // Front limbs.
+    limb(ctx, [rig.hipFront, rig.kneeFront, rig.ankleFront, rig.toeFront], [5.2 * mult, 4.8 * mult, 3.6 * mult], colors.near);
+    limb(
+      ctx,
+      [rig.shoulderFront, rig.elbowFront, rig.handFront, rig.handTipFront],
+      [4.4 * mult, 4.0 * mult, 3.2 * mult],
+      colors.near,
+    );
+
+    // Headband with trailing ribbons (accent colour identifies the archetype/style).
+    ctx.lineCap = 'round';
+    const bandOff = mult > 1.2 ? 1.06 : 1;
+    ctx.save();
+    ctx.translate(rig.head.x, rig.head.y);
+    ctx.scale(bandOff, bandOff);
+    ctx.translate(-rig.head.x, -rig.head.y);
+    drawHeadband(ctx, rig, colors.accent, opts.time, opts.boss ? 1.9 : 1);
+    ctx.restore();
+
+    if (opts.weapon) drawWeaponArt(ctx, opts.weapon, rig, opts.weaponAnim);
+    if (opts.boss) {
+      drawBossGear(ctx, rig, opts.boss, opts.time);
+    } else if (opts.enemyWeapon && opts.enemyWeapon !== 'none') {
+      drawEnemyWeapon(ctx, rig, opts.enemyWeapon, colors.near, colors.accent);
+    }
+
+    ctx.restore();
+  }
+
+  /** HP bar, name, and the archetype indicator badge above an enemy. */
+  private drawEnemyHud(enemy: EnemyView, x: number, headTop: number, strokeMult: number, showName: boolean): void {
+    const ctx = this.ctx;
+    const ui = Math.max(0.85, Math.min(1.25, this.height / 320));
+    const archetype = ENEMY_BY_ID[enemy.archetype];
+    const w = 56 * ui * Math.min(1.2, Math.max(0.95, strokeMult));
+    const h = 6 * ui;
+    const y = headTop - 22 * ui;
+    const ratio = Math.max(0, Math.min(1, enemy.hp.div(enemy.hpMax).toNumber()));
+    roundRect(ctx, x - w / 2, y, w, h, h / 2);
+    ctx.fillStyle = 'rgba(6, 10, 20, 0.78)';
+    ctx.fill();
+    if (ratio > 0) {
+      roundRect(ctx, x - w / 2 + 1, y + 1, Math.max(2, (w - 2) * ratio), h - 2, (h - 2) / 2);
+      ctx.fillStyle = archetype.badge;
+      ctx.fill();
+    }
+    roundRect(ctx, x - w / 2, y, w, h, h / 2);
+    ctx.strokeStyle = 'rgba(200, 220, 255, 0.3)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Status rows: bleed (red tick), stun (yellow), knockback (green).
+    if (enemy.bleed > 0) {
+      ctx.fillStyle = '#ef476f';
+      ctx.fillRect(x - w / 2, y + h + 2 * ui, w * Math.min(1, enemy.bleed / 3), 2 * ui);
+    }
+    if (enemy.stunned > 0) {
+      ctx.fillStyle = '#facc15';
+      ctx.fillRect(x - w / 2, y - 4 * ui, w * Math.min(1, enemy.stunned / 0.65), 2 * ui);
+    }
+
+    // Archetype indicator badge (colored dot + emblem) above the HP bar.
+    const br = 9.5 * ui;
+    const by = y - br - 6 * ui;
+    ctx.beginPath();
+    ctx.arc(x, by, br, 0, TAU);
+    ctx.fillStyle = 'rgba(8, 12, 24, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = archetype.badge;
+    ctx.lineWidth = 2 * ui;
+    ctx.stroke();
+    this.drawEmblemGlyph(archetype.emblem, x, by, br * 0.62, archetype.badge);
+
+    // Name label above the badge, for the primary target only so packs stay readable.
+    if (showName) {
+      ctx.font = `700 ${Math.round(8.5 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'bottom';
+      ctx.lineWidth = 2.5;
+      ctx.strokeStyle = 'rgba(4, 7, 15, 0.75)';
+      const label = archetype.short.toUpperCase();
+      ctx.strokeText(label, x, by - br - 2.5 * ui);
+      ctx.fillStyle = archetype.badge;
+      ctx.fillText(label, x, by - br - 2.5 * ui);
+    }
+  }
+
+  /** Small vector glyphs for the archetype indicator badges. */
+  private drawEmblemGlyph(emblem: EnemyEmblem, x: number, y: number, r: number, color: string): void {
+    const ctx = this.ctx;
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = color;
+    ctx.fillStyle = color;
+    ctx.lineWidth = Math.max(1.4, r * 0.32);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.beginPath();
+    switch (emblem) {
+      case 'fist':
+        // Knuckle block.
+        roundRect(ctx, -r * 0.8, -r * 0.5, r * 1.6, r * 1.15, r * 0.4);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(8, 12, 24, 0.75)';
+        ctx.lineWidth = Math.max(1, r * 0.2);
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.3, -r * 0.45);
+        ctx.lineTo(-r * 0.3, -r * 0.05);
+        ctx.moveTo(r * 0.05, -r * 0.45);
+        ctx.lineTo(r * 0.05, -r * 0.05);
+        ctx.stroke();
+        break;
+      case 'shield':
+        ctx.moveTo(0, -r * 0.95);
+        ctx.lineTo(r * 0.8, -r * 0.55);
+        ctx.lineTo(r * 0.8, r * 0.15);
+        ctx.quadraticCurveTo(r * 0.7, r * 0.75, 0, r * 1.0);
+        ctx.quadraticCurveTo(-r * 0.7, r * 0.75, -r * 0.8, r * 0.15);
+        ctx.lineTo(-r * 0.8, -r * 0.55);
+        ctx.closePath();
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(0, -r * 0.4);
+        ctx.lineTo(0, r * 0.45);
+        ctx.stroke();
+        break;
+      case 'dagger':
+        ctx.moveTo(-r * 0.85, r * 0.85);
+        ctx.lineTo(r * 0.6, -r * 0.75);
+        ctx.moveTo(-r * 0.45, -r * 0.45);
+        ctx.lineTo(r * 0.85, r * 0.5);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(-r * 0.45, -r * 0.3);
+        ctx.lineTo(-r * 0.15, r * 0.05);
+        ctx.stroke();
+        break;
+      case 'club':
+        ctx.moveTo(-r * 0.75, r * 0.85);
+        ctx.lineTo(r * 0.55, -r * 0.6);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(r * 0.45, -r * 0.5, r * 0.42, 0, TAU);
+        ctx.fill();
+        break;
+      case 'bolt':
+        ctx.moveTo(r * 0.25, -r * 0.95);
+        ctx.lineTo(-r * 0.45, r * 0.05);
+        ctx.lineTo(r * 0.1, r * 0.05);
+        ctx.lineTo(-r * 0.25, r * 0.95);
+        ctx.stroke();
+        break;
+    }
+    ctx.restore();
+  }
+
+  // -------------------------------------------------------------- effects
+
+  private drawFloats(view: GameView, heroX: number, groundY: number, scale: number): void {
+    const { ctx } = this;
+    const ui = Math.max(0.85, Math.min(1.25, this.height / 320));
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    for (const f of view.floats) {
+      const alpha = clamp01((f.life / f.maxLife) * 2.2);
+      if (alpha <= 0) continue;
+      const small = f.kind === 'bleed' || f.kind === 'info' || f.kind === 'splash';
+      const size =
+        f.kind === 'crit' || f.kind === 'execute' || f.kind === 'counter'
+          ? 21 * ui
+          : f.kind === 'gold' || f.kind === 'gem'
+            ? 15 * ui
+            : small
+              ? 11.5 * ui
+              : 16 * ui;
+      ctx.globalAlpha = alpha;
+      ctx.font = `800 ${Math.round(size)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      const sx = heroX + f.x * scale;
+      const sy = groundY + f.y * scale;
+      ctx.lineWidth = 3.2;
+      ctx.strokeStyle = 'rgba(4, 7, 15, 0.85)';
+      ctx.strokeText(f.text, sx, sy);
+      ctx.fillStyle = floatColor(f.kind);
+      ctx.fillText(f.text, sx, sy);
+      if (f.tag) {
+        // Small caption under the number, e.g. the gold "ADVANTAGE" tag.
+        ctx.font = `900 ${Math.round(7.4 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = 'rgba(4, 7, 15, 0.9)';
+        const tagY = sy + size * 0.62 + 4.5 * ui;
+        ctx.strokeText(f.tag, sx, tagY);
+        ctx.fillStyle = '#ffe066';
+        ctx.fillText(f.tag, sx, tagY);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  /** Katana execution: a full-width horizontal white-blue slash across the lane. */
+  /**
+   * Telegraphed heavy attack overlay: bright warning `!` above the boss, the
+   * fixed Gold Counter Zone around the hero and the shrinking target ring.
+   */
+  private drawBossTelegraph(
+    view: GameView,
+    heroX: number,
+    groundY: number,
+    laneScale: number,
+    rigScale: number,
+  ): void {
+    const telegraph = view.boss?.telegraph;
+    const bossEnemy = view.enemies.find((e) => e.boss !== null);
+    if (!telegraph || !bossEnemy || !view.boss) return;
+    const { ctx } = this;
+    const ui = Math.max(0.85, Math.min(1.25, this.height / 320));
+    const t = view.time;
+    const p = clamp01(telegraph.progress);
+    const win = telegraph.inWindow;
+
+    // Fixed Gold Counter Zone circle around the hero.
+    const zoneX = heroX;
+    const zoneY = groundY - 54 * rigScale;
+    const zoneR = BOSS_COUNTER_ZONE_RADIUS * laneScale;
+    ctx.save();
+    const glow = ctx.createRadialGradient(zoneX, zoneY, zoneR * 0.2, zoneX, zoneY, zoneR * 1.4);
+    glow.addColorStop(0, win ? 'rgba(255, 209, 102, 0.3)' : 'rgba(255, 209, 102, 0.1)');
+    glow.addColorStop(1, 'rgba(255, 209, 102, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(zoneX, zoneY, zoneR * 1.4, 0, TAU);
+    ctx.fill();
+    ctx.strokeStyle = '#FFD166';
+    ctx.lineWidth = win ? 3.4 : 2;
+    ctx.globalAlpha = win ? 0.95 + 0.05 * Math.sin(t * 30) : 0.6;
+    ctx.beginPath();
+    ctx.arc(zoneX, zoneY, zoneR, 0, TAU);
+    ctx.stroke();
+    ctx.globalAlpha = win ? 0.7 : 0.32;
+    ctx.lineWidth = 1.2;
+    ctx.setLineDash([5, 5]);
+    ctx.beginPath();
+    ctx.arc(zoneX, zoneY, zoneR + 5 * laneScale, 0, TAU);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.globalAlpha = 1;
+
+    // Shrinking target ring converging onto the Gold Counter Zone.
+    const eased = Math.pow(1 - p, 1.7);
+    const ringR = zoneR * (1 + 1.45 * eased);
+    const ringColor = win ? '#FFE9A8' : p > 0.45 ? '#FDBA74' : '#f87171';
+    ctx.strokeStyle = ringColor;
+    ctx.lineWidth = win ? 3.6 : 2.8;
+    ctx.globalAlpha = 0.95;
+    ctx.beginPath();
+    ctx.arc(zoneX, zoneY, ringR, 0, TAU);
+    ctx.stroke();
+    ctx.globalAlpha = 1;
+
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.lineJoin = 'round';
+    if (win) {
+      // Window open: bright gold halo + pulsing TAP! prompt.
+      ctx.globalAlpha = 0.4;
+      ctx.lineWidth = 7;
+      ctx.strokeStyle = '#FFD166';
+      ctx.beginPath();
+      ctx.arc(zoneX, zoneY, ringR, 0, TAU);
+      ctx.stroke();
+      ctx.globalAlpha = 0.7 + 0.3 * Math.sin(t * 26);
+      ctx.font = `900 ${Math.round(17 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.lineWidth = 4;
+      ctx.strokeStyle = 'rgba(4, 7, 15, 0.85)';
+      ctx.strokeText('TAP!', zoneX, zoneY - zoneR - 18 * ui);
+      ctx.fillStyle = '#FFD166';
+      ctx.fillText('TAP!', zoneX, zoneY - zoneR - 18 * ui);
+      ctx.globalAlpha = 1;
+    } else if (p > 0.45) {
+      ctx.font = `800 ${Math.round(9 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.fillStyle = 'rgba(253, 186, 116, 0.9)';
+      ctx.fillText('GET READY', zoneX, zoneY - zoneR - 18 * ui);
+    }
+    if (telegraph.earlyTapped) {
+      ctx.font = `800 ${Math.round(8.5 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.fillStyle = '#fbbf24';
+      ctx.fillText('EARLY · STUN -50%', zoneX, zoneY + zoneR + 14 * ui);
+    }
+
+    // Bright warning flash `!` above the boss.
+    const bossRigScale = rigScale * bossEnemy.scale;
+    const bossX = heroX + bossEnemy.distance * laneScale;
+    const bossTop = groundY - 105 * bossRigScale;
+    const ex = Math.max(54, Math.min(this.width - 54, bossX));
+    // Keep the mark below the top Boss HUD bar (y 8..64) so it is never hidden.
+    const ey = Math.max(94, bossTop - 2 * ui);
+    const flash = 0.55 + 0.45 * Math.sin(t * 22);
+    const badgeR = 12 * ui;
+    // Red glow halo behind the flashing warning badge.
+    const mark = ctx.createRadialGradient(ex, ey, badgeR * 0.3, ex, ey, badgeR * 2.6);
+    mark.addColorStop(0, `rgba(248, 113, 113, ${0.6 * flash})`);
+    mark.addColorStop(1, 'rgba(248, 113, 113, 0)');
+    ctx.fillStyle = mark;
+    ctx.beginPath();
+    ctx.arc(ex, ey, badgeR * 2.6, 0, TAU);
+    ctx.fill();
+    // Dark warning disc with a bright pulsing border.
+    ctx.beginPath();
+    ctx.arc(ex, ey, badgeR, 0, TAU);
+    ctx.fillStyle = `rgba(40, 8, 12, ${0.86 + 0.12 * flash})`;
+    ctx.fill();
+    ctx.strokeStyle = `rgba(255, ${Math.round(96 + 130 * flash)}, 96, 1)`;
+    ctx.lineWidth = 2.4;
+    ctx.stroke();
+    // Bright `!` glyph.
+    ctx.font = `900 ${Math.round(19 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.lineWidth = 3.5;
+    ctx.strokeStyle = 'rgba(4, 7, 15, 0.9)';
+    ctx.strokeText('!', ex, ey + 0.5);
+    ctx.fillStyle = flash > 0.5 ? '#fff3b0' : '#ff6b6b';
+    ctx.fillText('!', ex, ey + 0.5);
+    // Heavy attack name tag under the badge.
+    ctx.font = `800 ${Math.round(8.5 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = 'rgba(4, 7, 15, 0.85)';
+    ctx.strokeText(view.boss.heavyName.toUpperCase(), ex, ey + badgeR + 10 * ui);
+    ctx.fillStyle = '#fecaca';
+    ctx.fillText(view.boss.heavyName.toUpperCase(), ex, ey + badgeR + 10 * ui);
+    ctx.restore();
+  }
+
+  /** Prominent Stage Boss HUD across the top of the canvas: name, HP bar and 30s countdown. */
+  private drawBossHud(boss: BossView, ui: number, time: number): void {
+    const { ctx, width } = this;
+    const arch = BOSS_BY_ID[boss.id];
+    const x = 10;
+    const y = 8;
+    const w = width - 20;
+    const h = 56;
+    const low = boss.timeLeft <= 5;
+    ctx.save();
+    roundRect(ctx, x, y, w, h, 10);
+    ctx.fillStyle = 'rgba(8, 11, 22, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = arch.badge;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Top row: boss name and the 30-second countdown timer.
+    ctx.textBaseline = 'middle';
+    ctx.textAlign = 'left';
+    ctx.font = `900 ${Math.round(11.5 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillText(boss.name.toUpperCase(), x + 10, y + 14 * ui);
+    const timerAlpha = low ? 0.65 + 0.35 * Math.sin(time * 12) : 1;
+    ctx.textAlign = 'right';
+    ctx.fillStyle = low ? `rgba(248, 113, 113, ${timerAlpha})` : '#fde68a';
+    ctx.fillText(`TIME ${boss.timeLeft.toFixed(1)}s`, x + w - 10, y + 14 * ui);
+
+    // Boss Health Bar.
+    const bx = x + 10;
+    const bw = w - 20;
+    const by = y + 23 * ui;
+    const bh = 11 * ui;
+    const ratio = Math.max(0, Math.min(1, boss.hp.div(boss.hpMax).toNumber()));
+    roundRect(ctx, bx, by, bw, bh, bh / 2);
+    ctx.fillStyle = 'rgba(3, 6, 14, 0.9)';
+    ctx.fill();
+    if (ratio > 0) {
+      const grad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+      grad.addColorStop(0, arch.badge);
+      grad.addColorStop(1, arch.accent);
+      roundRect(ctx, bx + 1, by + 1, Math.max(2, (bw - 2) * ratio), bh - 2, (bh - 2) / 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+    }
+    ctx.strokeStyle = 'rgba(4, 7, 15, 0.55)';
+    ctx.lineWidth = 1;
+    for (const q of [0.25, 0.5, 0.75]) {
+      ctx.beginPath();
+      ctx.moveTo(bx + bw * q, by + 1);
+      ctx.lineTo(bx + bw * q, by + bh - 1);
+      ctx.stroke();
+    }
+    roundRect(ctx, bx, by, bw, bh, bh / 2);
+    ctx.strokeStyle = 'rgba(226, 232, 240, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // Thin 30-second countdown bar under the health bar.
+    const ty = by + bh + 4 * ui;
+    const th = 3 * ui;
+    roundRect(ctx, bx, ty, bw, th, th / 2);
+    ctx.fillStyle = 'rgba(3, 6, 14, 0.85)';
+    ctx.fill();
+    const tRatio = Math.max(0, Math.min(1, boss.timeLeft / Math.max(0.01, boss.timeTotal)));
+    if (tRatio > 0) {
+      roundRect(ctx, bx, ty, Math.max(2, bw * tRatio), th, th / 2);
+      ctx.fillStyle = low ? '#f87171' : '#facc15';
+      ctx.fill();
+    }
+
+    // Status line: telegraph callout, aura warning or hero stun.
+    let status = '';
+    let statusColor = '#fecaca';
+    if (boss.telegraph) {
+      status = boss.telegraph.earlyTapped
+        ? `${boss.heavyName.toUpperCase()} · EARLY TAP · STUN -50%`
+        : `${boss.heavyName.toUpperCase()} · TAP IN THE GOLD RING`;
+      statusColor = boss.telegraph.inWindow ? '#FFD166' : '#fca5a5';
+    } else if (boss.auraActive) {
+      status = 'CHI REFLECTION AURA · COUNTER TO SHATTER';
+      statusColor = '#f87171';
+    } else if (boss.heroStunned) {
+      status = 'STUNNED';
+      statusColor = '#fca5a5';
+    }
+    if (status) {
+      ctx.textAlign = 'center';
+      ctx.font = `800 ${Math.round(8.5 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.fillStyle = statusColor;
+      ctx.fillText(status, x + w / 2, y + 47 * ui);
+    }
+    ctx.restore();
+  }
+
+  private drawExecuteSlash(view: GameView, groundY: number): void {
+    const { ctx, width, height } = this;
+    const total = Math.max(0.01, view.executeDuration);
+    const k = clamp01(1 - view.executeFlash / total);
+    const alpha = Math.sin(clamp01(k * 1.08) * Math.PI);
+    if (alpha <= 0.01) return;
+    const grow = Math.min(1, k * 4);
+    const half = width * 0.58 * grow;
+    const cx = width * 0.5;
+    const cy = groundY - height * 0.27;
+    const tilt = -height * 0.03;
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.lineCap = 'round';
+    const layers: Array<[number, string]> = [
+      [15, 'rgba(125, 211, 252, 0.32)'],
+      [7, 'rgba(186, 230, 253, 0.72)'],
+      [2.4, '#ffffff'],
+    ];
+    for (const [lw, col] of layers) {
+      const grad = ctx.createLinearGradient(cx - half, 0, cx + half, 0);
+      grad.addColorStop(0, 'rgba(255, 255, 255, 0)');
+      grad.addColorStop(0.1, col);
+      grad.addColorStop(0.9, col);
+      grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.strokeStyle = grad;
+      ctx.globalAlpha = alpha;
+      ctx.lineWidth = lw;
+      ctx.beginPath();
+      ctx.moveTo(cx - half, cy - tilt);
+      ctx.lineTo(cx + half, cy + tilt);
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  private drawParticles(view: GameView, heroX: number, groundY: number, scale: number): void {
+    const { ctx } = this;
+    const ui = Math.max(0.85, Math.min(1.25, this.height / 320));
+    for (const p of view.particles) {
+      const alpha = clamp01(p.life / p.maxLife);
+      if (alpha <= 0) continue;
+      ctx.globalAlpha = alpha;
+      ctx.fillStyle = p.color;
+      ctx.beginPath();
+      ctx.arc(heroX + p.x * scale, groundY + p.y * scale, p.size * ui, 0, TAU);
+      ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  private drawOverlay(view: GameView): void {
+    const { ctx, width, height } = this;
+    const ui = Math.max(0.85, Math.min(1.25, height / 320));
+
+    if (view.boss) {
+      // Stage Boss HUD replaces the phase pill while a boss is on the lane.
+      this.drawBossHud(view.boss, ui, view.time);
+    } else {
+      const labels = { RUNNING: 'RUNNING', COMBAT: 'COMBAT', DYING: 'K.O.' } as const;
+      const dots = { RUNNING: '#7dd3fc', COMBAT: '#fb7185', DYING: '#f5c451' } as const;
+      const text = labels[view.phase];
+      ctx.font = `800 ${Math.round(10 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const textWidth = ctx.measureText(text).width;
+      const pillW = textWidth + 30 * ui;
+      const pillH = 24 * ui;
+      const px = 12;
+      const py = 12;
+      roundRect(ctx, px, py, pillW, pillH, pillH / 2);
+      ctx.fillStyle = 'rgba(8, 12, 24, 0.62)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(148, 178, 230, 0.25)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = dots[view.phase];
+      ctx.beginPath();
+      ctx.arc(px + 12 * ui, py + pillH / 2, 3.2 * ui, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#e2ecff';
+      ctx.fillText(text, px + 20 * ui, py + pillH / 2 + 0.5);
+    }
+
+    // Zone / stance status chips under the phase pill (under the Boss HUD while a boss is active).
+    const zoneTint = mixHex(view.zone.tintFrom, view.zone.tint, view.zone.blend);
+    let chipY = view.boss ? 72 * ui : 44 * ui;
+    const chipX = 12;
+    const drawChip = (text: string, color: string): void => {
+      ctx.font = `800 ${Math.round(8.2 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      const w = ctx.measureText(text).width + 24 * ui;
+      const h = 17 * ui;
+      roundRect(ctx, chipX, chipY, w, h, h / 2);
+      ctx.fillStyle = 'rgba(8, 12, 24, 0.66)';
+      ctx.fill();
+      ctx.strokeStyle = hexAlpha(color, 0.5);
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(chipX + 9 * ui, chipY + h / 2, 2.6 * ui, 0, TAU);
+      ctx.fill();
+      ctx.fillStyle = '#e2ecff';
+      ctx.fillText(text, chipX + 15 * ui, chipY + h / 2 + 0.5);
+      chipY += h + 4 * ui;
+    };
+    drawChip(`ZONE · ${view.zone.name.toUpperCase()}`, zoneTint);
+    if (view.advantage) drawChip('ADVANTAGE · +50% DMG · +50% XP', '#ffe066');
+    if (view.hero.freshStance > 0) {
+      drawChip(`FRESH STANCE · +25% SPD · ${Math.max(0, view.hero.freshStance).toFixed(1)}s`, '#5eead4');
+    }
+    if (view.adaptation.adapted) {
+      drawChip(`ADAPTED · -20% DMG · STREAK ${view.adaptation.streak}`, '#fb7185');
+    }
+
+    if (view.phase === 'COMBAT') {
+      const alpha = 0.5 + 0.28 * Math.sin(view.time * 6);
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = `800 ${Math.round(11 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.fillStyle = '#dbeafe';
+      // Sits just above the Quick-Swap dock at the bottom edge of the viewport.
+      ctx.fillText('TAP TO STRIKE', width / 2, height - 40);
+      ctx.globalAlpha = 1;
+    }
+
+    const banner = view.banner;
+    if (banner) {
+      const fadeIn = Math.min(1, banner.time / 0.22);
+      const fadeOut = clamp01((banner.duration - banner.time) / 0.45);
+      const alpha = Math.min(fadeIn, fadeOut);
+      if (alpha > 0) {
+        let size = Math.round(Math.max(24, Math.min(36, height * 0.09)));
+        ctx.save();
+        ctx.globalAlpha = alpha;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.lineJoin = 'round';
+        ctx.font = `900 ${size}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+        // Shrink long banners (Zone Shift / Boss Escaped) so they always fit the lane width.
+        const measure = ctx.measureText(banner.text).width;
+        if (measure > width - 24) {
+          size = Math.max(14, Math.floor((size * (width - 24)) / measure));
+          ctx.font = `900 ${size}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+        }
+        ctx.lineWidth = 6;
+        ctx.strokeStyle = 'rgba(4, 7, 15, 0.78)';
+        ctx.strokeText(banner.text, width / 2, height * 0.27);
+        ctx.fillStyle = '#f8fafc';
+        ctx.fillText(banner.text, width / 2, height * 0.27);
+        ctx.restore();
+      }
+    }
+  }
+}

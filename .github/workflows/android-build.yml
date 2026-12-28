@@ -1,0 +1,98 @@
+name: Android Build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: stick-idle-clicker
+    env:
+      # Build-time Supabase cloud-save settings (inlined by vite.config.ts).
+      # If these repo secrets are missing the build still works, with cloud sync off.
+      VITE_SUPABASE_URL: ${{ secrets.SUPABASE_URL }}
+      VITE_SUPABASE_ANON_KEY: ${{ secrets.SUPABASE_ANON_KEY }}
+      # Absolute path so Gradle can find the keystore regardless of its cwd.
+      KEYSTORE_PATH: ${{ github.workspace }}/stick-idle-clicker/android/app/release.keystore
+      KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+      KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+      KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
+      KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Node 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: npm
+          cache-dependency-path: stick-idle-clicker/package-lock.json
+
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Accept Android SDK licenses and install compile platform
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platforms;android-37"
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build web assets
+        run: npm run build
+
+      - name: Sync Capacitor Android
+        run: npx cap sync android
+
+      - name: Decode release keystore
+        if: env.KEYSTORE_BASE64 != '' && env.KEYSTORE_PASSWORD != '' && env.KEY_ALIAS != '' && env.KEY_PASSWORD != ''
+        run: echo "$KEYSTORE_BASE64" | base64 --decode > android/app/release.keystore
+
+      - name: Build debug APK
+        run: |
+          chmod +x android/gradlew
+          cd android && ./gradlew assembleDebug --no-daemon
+
+      - name: Build release AAB
+        # Signed when all four keystore secrets are present, otherwise unsigned.
+        run: cd android && ./gradlew bundleRelease --no-daemon
+
+      - name: Normalize release AAB filename
+        run: |
+          DIR=android/app/build/outputs/bundle/release
+          if [ ! -f "$DIR/app-release.aab" ] && [ -f "$DIR/app-release-unsigned.aab" ]; then
+            cp "$DIR/app-release-unsigned.aab" "$DIR/app-release.aab"
+          fi
+
+      - name: Upload debug APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: stick-dojo-debug-apk
+          path: stick-idle-clicker/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+      - name: Upload release AAB
+        uses: actions/upload-artifact@v4
+        with:
+          name: stick-dojo-release-aab
+          path: stick-idle-clicker/android/app/build/outputs/bundle/release/app-release.aab
+          if-no-files-found: error

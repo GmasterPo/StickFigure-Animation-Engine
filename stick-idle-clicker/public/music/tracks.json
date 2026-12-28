@@ -1,0 +1,21 @@
+{
+  "_readme": "Indie artist music manifest for Stick Idle. Put your audio files (.mp3 or .ogg) in public/music/ (subfolders are allowed) and list every working track in the \"tracks\" array below. The player ignores every key that starts with an underscore, so comments live in fields like this one. With an empty \"tracks\" list the game runs normally with no music. Fields per track: id (unique string), title, artist, file (path relative to public/music/, for example \"neon-alley.mp3\"), intensity (\"normal\" for regular waves or \"boss\" for 10-wave Stage Boss fights), and optional artistLink (https link used for the Now Playing credit). Tracks with intensity \"boss\" switch in automatically while a Stage Boss is on the lane when at least one boss track exists. Delete the _examples below once you add real tracks.",
+  "_examples": [
+    {
+      "id": "example-normal",
+      "title": "Neon Alley Shuffle",
+      "artist": "Example Indie Artist",
+      "file": "neon-alley-shuffle.mp3",
+      "intensity": "normal",
+      "artistLink": "https://example.com/artists/example-indie-artist"
+    },
+    {
+      "id": "example-boss",
+      "title": "Iron Gate Showdown",
+      "artist": "Example Indie Band",
+      "file": "iron-gate-showdown.ogg",
+      "intensity": "boss"
+    }
+  ],
+  "tracks": []
+}
