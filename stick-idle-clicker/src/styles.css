@@ -1067,6 +1067,14 @@ button {
   cursor: pointer;
 }
 
+.modal-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
 /* -------------------------------------------------------- small viewports */
 
 @media (max-height: 640px) {
