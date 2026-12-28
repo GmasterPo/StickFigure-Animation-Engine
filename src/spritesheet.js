@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Sprite sheet playback for baked stick-figure frames (grid atlas + player).
 // The Combat/Movement/Physics repositories ship PNG atlases in this format;
-// the Animation Engine can also bake them (see tools/bake-assets.mjs).
+// the Animation Engine can also bake them (see tools/build-assets.mjs).
 
 import { clamp, mod } from './math.js';
 import { Emitter } from './emitter.js';

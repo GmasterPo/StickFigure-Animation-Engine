@@ -2,7 +2,7 @@
   "format": "stickfigure-manifest",
   "version": "1.0",
   "generatedBy": "tools/bake-lib.mjs",
-  "generatedAt": "2026-11-26",
+  "generatedAt": "2026-12-25",
   "repository": {
     "name": "StickFigure-Animation-Engine",
     "description": "Zero-dependency skeletal animation engine for stick figures: rig, clips, state machines, blending, procedural motion, Canvas and SVG renderers, sprite sheets, JSON import/export and asset baking.",
@@ -126,9 +126,9 @@
       "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
       "formats": [
         "json",
-        "js",
         "svg",
-        "spritesheet"
+        "spritesheet",
+        "atlas"
       ],
       "engine": "StickFigure-Animation-Engine",
       "files": {
@@ -163,9 +163,9 @@
       "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
       "formats": [
         "json",
-        "js",
         "svg",
-        "spritesheet"
+        "spritesheet",
+        "atlas"
       ],
       "engine": "StickFigure-Animation-Engine",
       "files": {
@@ -200,9 +200,9 @@
       "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
       "formats": [
         "json",
-        "js",
         "svg",
-        "spritesheet"
+        "spritesheet",
+        "atlas"
       ],
       "engine": "StickFigure-Animation-Engine",
       "files": {
@@ -237,9 +237,9 @@
       "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
       "formats": [
         "json",
-        "js",
         "svg",
-        "spritesheet"
+        "spritesheet",
+        "atlas"
       ],
       "engine": "StickFigure-Animation-Engine",
       "files": {
@@ -274,9 +274,9 @@
       "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
       "formats": [
         "json",
-        "js",
         "svg",
-        "spritesheet"
+        "spritesheet",
+        "atlas"
       ],
       "engine": "StickFigure-Animation-Engine",
       "files": {
@@ -316,9 +316,9 @@
       "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
       "formats": [
         "json",
-        "js",
         "svg",
-        "spritesheet"
+        "spritesheet",
+        "atlas"
       ],
       "engine": "StickFigure-Animation-Engine",
       "files": {

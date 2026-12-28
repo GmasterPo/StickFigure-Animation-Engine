@@ -7,7 +7,7 @@ renderers — the pieces that make stick-figure motion look fluid instead of lik
 libraries (Combat, Movement, Physics) all run on this engine and share its rig, so their clips and code interoperate.
 
 - **Zero dependencies**, plain ES modules. Runs in browsers, Node, Deno and Bun.
-- **100 exported symbols**, ~81 kB unminified bundle.
+- **89 exported symbols**, ~81 kB unminified bundle.
 - **6 demo clips** baked from the procedural generators, with JSON, SVG, PNG atlases and a searchable manifest.
 - **MIT licensed**, original motion — no third-party assets.
 
@@ -28,7 +28,7 @@ The engine ships as source modules and as one bundled ESM file:
 
 ```js
 // Option A: bundle (single file, no build step)
-import { CanvasRenderer, AnimationClip, Skeleton } from './vendor/stickfigure-engine.mjs';
+import { CanvasRenderer, AnimationClip, Skeleton } from './dist/stickfigure-engine.mjs';
 
 // Option B: source modules (tree-shakeable)
 import { CanvasRenderer, AnimationClip, Skeleton } from './node_modules/stickfigure-animation-engine/src/index.js';
@@ -138,7 +138,6 @@ Run `npm start`, then open either page. The example pages are ES modules, so the
 | [StickFigure-Physics](https://github.com/GmasterPo/StickFigure-Physics) | Verlet ragdolls, knockback, balance analysis, fall recovery |
 
 The three companions vendor this engine at `vendor/stickfigure-engine.mjs` (built from `dist/`), so each is usable on its own.
-Repository URLs above assume the `stickfigure` GitHub organisation; update them if you publish under another account.
 
 ## License
 

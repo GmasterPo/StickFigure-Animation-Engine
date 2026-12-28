@@ -1869,7 +1869,7 @@ class SVGRenderer {
 // SPDX-License-Identifier: MIT
 // Sprite sheet playback for baked stick-figure frames (grid atlas + player).
 // The Combat/Movement/Physics repositories ship PNG atlases in this format;
-// the Animation Engine can also bake them (see tools/bake-assets.mjs).
+// the Animation Engine can also bake them (see tools/build-assets.mjs).
 
 const ATLAS_FORMAT = 'stickfigure-atlas';
 const ATLAS_VERSION = '1.0';
@@ -2358,7 +2358,6 @@ export {
   RASTER_STYLE,
   SKELETON_ID,
   SVGRenderer,
-  SVG_NS,
   SVG_STYLE,
   SecondaryMotion,
   Skeleton,
@@ -2369,7 +2368,6 @@ export {
   V,
   VERSION,
   addPoses,
-  blend,
   blendColor,
   blendLayerList,
   blendPoses,
@@ -2382,7 +2380,6 @@ export {
   clamp,
   clipFromPoses,
   clonePose,
-  compare,
   createAtlas,
   createBuffer,
   createPose,
@@ -2392,25 +2389,18 @@ export {
   defaultSkeleton,
   defineClip,
   degToRad,
-  drawCapsule,
-  drawCircle,
   drawGround,
   ease,
-  escapeAttr,
   evaluateCondition,
   exportClipBundle,
   importClipBundle,
   invLerp,
-  legCycle,
   lerp,
   lerpAngle,
   loadClip,
   loadManifest,
-  mixColor,
   mod,
   normalizeKeys,
-  parseColor,
-  performanceLikeTime,
   poseToSVG,
   proceduralPose,
   radToDeg,
@@ -2426,6 +2416,5 @@ export {
   validateManifest,
   validateManifestClips,
   versionString,
-  withBase,
   wrapDeg,
 };

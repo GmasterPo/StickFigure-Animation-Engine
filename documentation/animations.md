@@ -60,17 +60,19 @@ Each repository ships one `manifest.json` at its root. It is the index a game (o
 {
   "format": "stickfigure-manifest",
   "version": "1.0",
+  "generatedBy": "tools/bake-lib.mjs",
+  "generatedAt": "2026-11-26",
   "repository": { "name": "...", "description": "...", "url": "...", "keywords": [] },
   "license": "MIT",
   "skeleton": "stick-humanoid",
   "engine": { "name": "StickFigure-Animation-Engine", "version": "1.0.0", "url": "..." },
-  "attribution": "Original animation, MIT licensed.",
+  "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
   "relatedRepositories": [{ "name": "StickFigure-Combat", "role": "..." }],
   "bake": { "fps": 20, "cell": 128, "scale": 0.7, "originX": 64, "originY": 82 },
-  "stats": { "count": 6, "totalDuration": 6.52, "byAction": {}, "byStyle": {}, "byLicense": {} },
-  "tags": ["idle", "loop", "punch"],
+  "stats": { "animations": 6, "totalDuration": 6.52, "byAction": {}, "byStyle": {}, "byLicense": {} },
+  "tags": ["air", "hand-authored", "loop", "procedural", "punch", "wave"],
   "categories": [{ "id": "locomotion", "label": "Locomotion", "count": 3, "description": "..." }],
-  "atlases": { "locomotion": { "image": "assets/spritesheets/locomotion.png", "json": "assets/spritesheets/locomotion.json" } },
+  "atlases": { "locomotion": "locomotion.json", "air": "air.json", "combat": "combat.json", "gestures": "gestures.json" },
   "animations": [
     {
       "id": "walk-loop",
@@ -81,20 +83,20 @@ Each repository ships one `manifest.json` at its root. It is the index a game (o
       "duration": 0.9,
       "loop": "loop",
       "speed": 1,
-      "tags": ["loop", "walk", "procedural"],
-      "description": "One full walk cycle sampled from buildWalkPose().",
+      "tags": ["loop", "procedural"],
+      "description": "One full walk cycle sampled from buildWalkPose(). Eight keys reproduce the gait closely enough for most games.",
       "source": "original-procedural",
       "license": "MIT",
-      "attribution": "StickFigure Animation Ecosystem",
+      "attribution": "Original procedural animation authored for the StickFigure Animation Ecosystem. MIT licensed.",
       "formats": ["json", "svg", "spritesheet", "atlas"],
-      "engine": ">=1.0.0",
+      "engine": "StickFigure-Animation-Engine",
       "files": {
         "json": "animations/walk-loop.json",
         "svg": "assets/svg/walk-loop.svg",
         "spritesheet": "assets/spritesheets/locomotion.png",
         "atlas": "assets/spritesheets/locomotion.json"
       },
-      "sheet": { "atlas": "locomotion", "fps": 20, "frames": 20, "loop": "loop" },
+      "sheet": { "group": "locomotion", "fps": 20, "frames": 19 },
       "events": []
     }
   ]
@@ -168,7 +170,7 @@ summarizeManifest(manifest).byAction;
 4. **Verify with a contact sheet.** Render six frames per clip to one canvas to check silhouettes.
 5. **Bake.** Add the clip to `ENTRIES` in `tools/build-assets.mjs` (or the repository's own `tools/build-assets.mjs`) and run
    `npm run build`. The baker writes clip JSON, SVG, PNG atlas and manifest entry in one pass.
-6. **Validate.** `npm test` runs `validateClip` on every clip and `validateManifest` on the manifest.
+6. **Validate.** `npm run build` runs `validateClip` on every baked clip and `validateManifest` on the manifest, and stops on errors. `npm test` runs the engine smoke tests.
 
 ### Adding a clip by hand
 

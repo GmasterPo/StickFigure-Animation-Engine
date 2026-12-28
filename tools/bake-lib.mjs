@@ -20,9 +20,9 @@ import { encodePNG } from './png.mjs';
 export const BAKE_DEFAULTS = {
   fps: 20,
   cell: 128,
-  scale: 0.72,
+  scale: 0.7,
   originX: 64,
-  originY: 78,
+  originY: 82,
 };
 
 /**
@@ -114,7 +114,7 @@ export async function bakeLibrary({ entries, clips, groups, outDir, manifest }) 
       source: entry.source || 'original-procedural',
       license: entry.license || 'MIT',
       attribution: entry.attribution || manifest.attribution || 'StickFigure Animation Ecosystem (MIT)',
-      formats: ['json', 'js', 'svg', 'spritesheet'],
+      formats: ['json', 'svg', 'spritesheet', 'atlas'],
       engine: manifest.engine?.name || 'StickFigure-Animation-Engine',
       files: {
         json: `animations/${entry.id}.json`,

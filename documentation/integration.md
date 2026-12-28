@@ -94,7 +94,7 @@ Use the mixer for anything that must combine:
 
 ```js
 const base = mixer.play(idle, { weight: 1 });          // locomotion
-mixer.play(guard, { weight: 0.0, additive: false });   // upper-body override, raise weight to blend in
+mixer.play(guard, { weight: 0.0, additive: false });   // second pose layer, raise weight to blend in
 mixer.play(recoil, { additive: true, weight: 0.5, loop: 'once' }); // additive hit shake
 mixer.play(breath, { additive: true, weight: 0.15 });  // always-on breathing
 ```

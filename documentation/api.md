@@ -246,9 +246,12 @@ weapons and cloth. A `bones` map such as `{ 'hand.R': 0.5 }` declares how strong
 const renderer = new CanvasRenderer(canvasOrContext, { skeleton, style });
 renderer.resize(width, height, dpr);      // handles devicePixelRatio
 renderer.clear('#0b0e14');                // optional fill colour
-renderer.draw(pose, { x, y, scale, facing, alpha, shadow, trail });
+renderer.draw(pose, { x, y, scale, facing, alpha, style, joints, groundY, velocityLine, velocity });
 renderer.ctx                              // raw CanvasRenderingContext2D
 ```
+
+`joints: true` paints joint dots. `groundY` adds a contact shadow at that canvas height. `velocityLine: true` with
+`velocity: { x, y }` draws a velocity line. For motion trails, keep a `MotionTrail` and call `renderer.drawTrail(trail.poses, ...)`.
 
 `style` extends `CANVAS_STYLE`: `stroke`, `farStroke`, `headFill`, `headStroke`, `joint`, `lineScale`, `headScale`, `alpha`,
 `groundShadow`, `gravityLine`. `x`/`y` are the hip position; `scale` multiplies rig pixels; `facing: -1` mirrors.

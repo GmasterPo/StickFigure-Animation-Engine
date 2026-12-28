@@ -30,7 +30,7 @@ const MODULES = [
 const IMPORT_RE = /^\s*import\s+[^;]+;\s*$/gm;
 const EXPORT_LIST_RE = /^\s*export\s*\{[^}]*\};?\s*$/gm;
 const EXPORT_KEYWORD_RE = /^(\s*)export\s+(?=(?:async\s+)?(?:class|function|const|let|var)\b)/gm;
-const NAME_RE = /^(?:async\s+)?(?:class|function|const|let|var)\s+([A-Za-z_$][\w$]*)/gm;
+const EXPORT_NAME_RE = /^\s*export\s+(?:async\s+)?(?:class|function|const|let|var)\s+([A-Za-z_$][\w$]*)/gm;
 
 const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
 const pieces = [];
@@ -43,7 +43,7 @@ for (const file of MODULES) {
     .replace(EXPORT_LIST_RE, '')
     .replace(EXPORT_KEYWORD_RE, '$1')
     .replace(/\n{3,}/g, '\n\n');
-  for (const match of stripped.matchAll(NAME_RE)) names.add(match[1]);
+  for (const match of source.matchAll(EXPORT_NAME_RE)) names.add(match[1]);
   pieces.push(`// ---- src/${file} ${'-'.repeat(Math.max(0, 60 - file.length))}\n${stripped.trim()}\n`);
 }
 

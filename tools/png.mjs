@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// Minimal PNG encoder (RGBA, no dependencies). Used by tools/bake-assets.mjs so
+// Minimal PNG encoder (RGBA, no dependencies). Used by tools/build-assets.mjs so
 // the sprite sheets are build artefacts of the repository, not opaque binaries.
 
 import { deflateSync } from 'node:zlib';
