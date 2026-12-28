@@ -37,5 +37,7 @@ export const BALANCE = {
   waveBannerSeconds: 1.6,
   saveIntervalSeconds: 10,
   offlineMinSeconds: 15,
+  /** Longest absence that earns offline gold; older/corrupt timestamps are capped here. */
+  maxOfflineSeconds: 12 * 60 * 60,
   startWave: 1,
 } as const;

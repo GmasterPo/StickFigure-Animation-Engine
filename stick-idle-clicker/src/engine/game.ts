@@ -126,6 +126,12 @@ export const HERO_TAP_DURATION = 0.2;
 const COUNTER_ANIM_DURATION = 0.34;
 const BLEED_DURATION = 3;
 const BLEED_TICK = 0.5;
+/** Hard cap on bleed ticks resolved in one frame (guards against corrupt timers). */
+const MAX_BLEED_TICKS_PER_FRAME = 8;
+/** React store notifications are coalesced to at most one update per 100ms. */
+const UI_NOTIFY_INTERVAL_MS = 100;
+/** Save timestamps before 2020 are treated as corrupt, not as a huge offline absence. */
+const MIN_VALID_SAVE_TIMESTAMP = Date.UTC(2020, 0, 1);
 const HOOK_STUN = 0.65;
 const KNOCKBACK_TIME = 1.0;
 
@@ -353,6 +359,8 @@ export class GameEngine {
   private eventListeners = new Set<(event: GameEvent) => void>();
   private version = 0;
   private uiAccumulator = 0;
+  private notifyTimer: ReturnType<typeof setTimeout> | null = null;
+  private lastNotifyAt = 0;
   private saveAccumulator = 0;
   private lastSavedAt: number;
   private totalPlayTime = 0;
@@ -409,7 +417,32 @@ export class GameEngine {
     }
   }
 
+  /**
+   * Notify React subscribers, coalescing bursts to at most one update per
+   * 100ms. The 60fps rAF loop only reaches this through update()'s 10Hz
+   * accumulator, and discrete actions (buy, tap, wave clear) share the same
+   * throttle so they cannot cause extra full re-renders.
+   */
   private notify(): void {
+    const now = Date.now();
+    const sinceLast = now - this.lastNotifyAt;
+    if (sinceLast >= UI_NOTIFY_INTERVAL_MS) {
+      this.flushNotify(now);
+      return;
+    }
+    if (this.notifyTimer !== null) return;
+    this.notifyTimer = setTimeout(() => {
+      this.notifyTimer = null;
+      this.flushNotify(Date.now());
+    }, UI_NOTIFY_INTERVAL_MS - Math.max(0, sinceLast));
+  }
+
+  private flushNotify(now: number): void {
+    if (this.notifyTimer !== null) {
+      clearTimeout(this.notifyTimer);
+      this.notifyTimer = null;
+    }
+    this.lastNotifyAt = now;
     this.version += 1;
     for (const listener of [...this.listeners]) listener();
   }
@@ -539,7 +572,12 @@ export class GameEngine {
       this.styleStreakStyle === this.activeStyle ? Math.max(0, Math.floor(Number(save.styleStreak) || 0)) : 0;
 
     const savedAt = Number(save.lastSaved);
-    this.lastSavedAt = Number.isFinite(savedAt) && savedAt > 0 ? savedAt : Date.now();
+    const nowMs = Date.now();
+    // A missing, ancient or future timestamp must not mint offline rewards.
+    this.lastSavedAt =
+      Number.isFinite(savedAt) && savedAt >= MIN_VALID_SAVE_TIMESTAMP && savedAt <= nowMs + 60_000
+        ? savedAt
+        : nowMs;
     const playTime = Number(save.totalPlayTime);
     this.totalPlayTime = Number.isFinite(playTime) && playTime > 0 ? playTime : 0;
     const best = Math.floor(Number(save.bestWave) || this.wave);
@@ -599,9 +637,12 @@ export class GameEngine {
 
   /** Grant offline gold when enough time passed since the last save. */
   private claimOfflineAt(now: number): void {
-    const elapsed = (now - this.lastSavedAt) / 1000;
+    const rawElapsed = (now - this.lastSavedAt) / 1000;
     this.lastSavedAt = now;
-    if (!Number.isFinite(elapsed) || elapsed <= 0) return;
+    if (!Number.isFinite(rawElapsed) || rawElapsed <= 0) return;
+    // Cap the payout window so corrupt or very old timestamps cannot mint
+    // runaway offline gold or show a bogus duration in the offline modal.
+    const elapsed = Math.min(rawElapsed, BALANCE.maxOfflineSeconds);
     // The daily 2x boost runs on real time: remember whether it was active, then decay it
     // by the time away. Offline gold also counts the boost if it was active.
     const boostMult = this.progression.getBoostMult();
@@ -643,8 +684,10 @@ export class GameEngine {
   // ------------------------------------------------------------- frame loop
 
   update(rawDt: number): void {
-    const dt = Math.min(Math.max(rawDt, 0), 0.05);
-    if (dt === 0) return;
+    // Guard against NaN/undefined deltas: one bad dt would poison every timer.
+    const safeDt = Number.isFinite(rawDt) ? rawDt : 0;
+    const dt = Math.min(Math.max(safeDt, 0), 0.05);
+    if (!(dt > 0)) return;
     this.totalPlayTime += dt;
     // One cheap call: counts down the 2x quest boost and checks the local date once per second.
     this.progression.tick(dt, Date.now());
@@ -963,7 +1006,9 @@ export class GameEngine {
       if (enemy.bleedTime <= 0) continue;
       enemy.bleedTime = Math.max(0, enemy.bleedTime - dt);
       enemy.bleedTick -= dt;
-      while (enemy.bleedTick <= 0 && enemy.bleedTime > 0 && !enemy.dying) {
+      let ticks = 0;
+      while (enemy.bleedTick <= 0 && enemy.bleedTime > 0 && !enemy.dying && ticks < MAX_BLEED_TICKS_PER_FRAME) {
+        ticks += 1;
         enemy.bleedTick += BLEED_TICK;
         let dmg = enemy.bleedDps.mul(BLEED_TICK);
         if (this.cachedStats.style.abilities.bleed && this.cachedStats.beltIndex >= 5) {
@@ -974,6 +1019,8 @@ export class GameEngine {
           this.applyDamage(enemy, dmg, { kind: 'bleed', passive: true });
         }
       }
+      // If the cap was hit, re-align the tick timer so the loop cannot spin next frame.
+      if (ticks >= MAX_BLEED_TICKS_PER_FRAME && enemy.bleedTick <= 0) enemy.bleedTick = BLEED_TICK;
       if (enemy.bleedTime <= 0) {
         enemy.bleedDps = new Decimal(0);
         enemy.bleedTick = 0;

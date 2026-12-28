@@ -152,8 +152,13 @@ async function uploadSave(payload: SerializedGameSave): Promise<void> {
   }
 }
 
+/** Upper bound on back-to-back uploads so a misbehaving adapter cannot loop forever. */
+const MAX_DRAIN_ITERATIONS = 5;
+
 async function drainUploads(): Promise<void> {
-  while (pendingPayload) {
+  let iterations = 0;
+  while (pendingPayload && iterations < MAX_DRAIN_ITERATIONS) {
+    iterations += 1;
     const next = pendingPayload;
     pendingPayload = null;
     try {

@@ -35,11 +35,29 @@ export function maxAffordableCount(def: CostCurve, level: number, gold: Decimal)
   if (gold.lt(first)) return 0;
   const r = def.growthRate;
   const inside = gold.mul(r - 1).div(first).add(1);
+  const cap = Math.max(1, Math.min(remaining, 100000));
   let n = Math.floor(inside.log10() / Math.log10(r));
   if (!Number.isFinite(n) || n < 1) n = 1;
-  n = Math.min(n, remaining, 100000);
-  while (n > 1 && totalCost(def, level, n).gt(gold)) n -= 1;
-  for (let i = 0; i < 3 && n < remaining && n < 100000; i += 1) {
+  n = Math.min(n, cap);
+  // The log estimate is normally within a level or two, but bound the
+  // correction loop so a corrupt cost curve can never spin the main thread.
+  let guard = 0;
+  while (n > 1 && totalCost(def, level, n).gt(gold) && guard < 32) {
+    n -= 1;
+    guard += 1;
+  }
+  if (guard >= 32) {
+    // Fallback: bounded binary search (level 1 is already known affordable).
+    let lo = 1;
+    let hi = n;
+    while (lo < hi) {
+      const mid = Math.ceil((lo + hi) / 2);
+      if (totalCost(def, level, mid).lte(gold)) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo;
+  }
+  for (let i = 0; i < 3 && n < cap; i += 1) {
     if (totalCost(def, level, n + 1).lte(gold)) n += 1;
     else break;
   }

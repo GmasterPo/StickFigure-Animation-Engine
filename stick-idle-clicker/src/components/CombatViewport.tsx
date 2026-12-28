@@ -5,6 +5,12 @@ import { game } from '../engine/instance';
 import { useGameState } from '../utils/useGameState';
 
 /**
+ * Handle of the single active combat-viewport rAF loop. A new mount or a Vite
+ * hot-reload cancels any frame left behind so loops can never stack up.
+ */
+let activeViewportFrame = 0;
+
+/**
  * Top 40% of the screen: the side-scrolling combat lane.
  * The canvas is sized in CSS pixels with devicePixelRatio backing storage so
  * strokes stay crisp on high-DPI phones. One requestAnimationFrame loop drives
@@ -42,6 +48,11 @@ export function CombatViewport() {
     const observer = new ResizeObserver(applySize);
     observer.observe(wrap);
 
+    // Defensive: cancel a stale loop from a previous mount / hot-reload first.
+    if (activeViewportFrame !== 0) {
+      cancelAnimationFrame(activeViewportFrame);
+      activeViewportFrame = 0;
+    }
     let raf = 0;
     let last = performance.now();
     let running = true;
@@ -53,12 +64,15 @@ export function CombatViewport() {
       game.update(dt);
       renderer.render(game.getView());
       raf = requestAnimationFrame(frame);
+      activeViewportFrame = raf;
     };
     raf = requestAnimationFrame(frame);
+    activeViewportFrame = raf;
 
     return () => {
       running = false;
       cancelAnimationFrame(raf);
+      if (activeViewportFrame === raf) activeViewportFrame = 0;
       observer.disconnect();
     };
   }, []);

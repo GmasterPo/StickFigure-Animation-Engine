@@ -73,11 +73,20 @@ export function beltIndexForLevel(level: number): number {
 
 /** Resolve total XP to a level (1..MAX_STYLE_LEVEL) and progress into that level. */
 export function resolveXp(xp: Decimal): { level: number; into: Decimal; need: Decimal } {
-  const safeXp = xp.lt(0) ? new Decimal(0) : xp;
+  let safeXp = xp;
+  try {
+    // Corrupt or non-finite XP is treated as zero so the loop always terminates.
+    if (!xp || !Number.isFinite(xp.m) || !Number.isFinite(xp.e) || xp.lt(0)) safeXp = new Decimal(0);
+  } catch {
+    safeXp = new Decimal(0);
+  }
   let level = 1;
   let spent = new Decimal(0);
   let need = xpToNextLevel(1);
-  while (level < MAX_STYLE_LEVEL) {
+  // Hard iteration bound: MAX_STYLE_LEVEL caps the loop even if the curve changes.
+  let steps = 0;
+  while (level < MAX_STYLE_LEVEL && steps < MAX_STYLE_LEVEL) {
+    steps += 1;
     need = xpToNextLevel(level);
     const next = spent.add(need);
     if (safeXp.lt(next)) break;

@@ -55,6 +55,22 @@ export const LEGACY_AUDIO_SETTINGS_KEY = 'stick-idle-clicker.audio.v1';
 /** Auto-save cadence in milliseconds. */
 export const AUTO_SAVE_INTERVAL_MS = 10_000;
 
+/** Upper bounds that keep corrupted saves from injecting absurd values. */
+export const MAX_SAVE_WAVE = 1_000_000;
+export const MAX_SAVE_KILLS = 1_000_000_000_000_000;
+export const MAX_SAVE_DAN_RANK = 1_000;
+export const MAX_SAVE_STYLE_STREAK = 1_000_000;
+/** Timestamps before 2020 or far in the future are treated as corrupt. */
+const MIN_SAVE_TIMESTAMP = Date.UTC(2020, 0, 1);
+const MAX_FUTURE_SKEW_MS = 24 * 60 * 60 * 1000;
+
+function sanitizeTimestamp(value: unknown): number {
+  const n = typeof value === 'number' ? value : typeof value === 'string' && value.trim() !== '' ? Number(value) : NaN;
+  if (!Number.isFinite(n) || n < MIN_SAVE_TIMESTAMP) return 0;
+  if (n > Date.now() + MAX_FUTURE_SKEW_MS) return 0;
+  return Math.floor(n);
+}
+
 const DEFAULT_AUDIO_SETTINGS: AudioSettingsState = { sfxVolume: 0.7, musicVolume: 0.5, muted: false };
 
 // ------------------------------------------------------------------ types
@@ -506,11 +522,11 @@ function normalizeState(source: Record<string, unknown> | null, saveTimestamp: n
   }
 
   // Stage, combat and prestige bookkeeping.
-  const wave = safeInt(source.wave, 1, 1);
-  const bestWave = Math.max(wave, safeInt(source.bestWave, wave, 1));
-  const runBestWave = Math.max(wave, safeInt(source.runBestWave, wave, 1));
-  const kills = safeInt(source.kills, 0, 0);
-  const danRank = safeInt(source.danRank, 0, 0);
+  const wave = safeInt(source.wave, 1, 1, MAX_SAVE_WAVE);
+  const bestWave = Math.max(wave, safeInt(source.bestWave, wave, 1, MAX_SAVE_WAVE));
+  const runBestWave = Math.max(wave, safeInt(source.runBestWave, wave, 1, MAX_SAVE_WAVE));
+  const kills = safeInt(source.kills, 0, 0, MAX_SAVE_KILLS);
+  const danRank = safeInt(source.danRank, 0, 0, MAX_SAVE_DAN_RANK);
 
   // Styles, weapons and active loadout.
   const unlockedStyles = filterIds<StyleId>(source.unlockedStyles, STYLE_ID_SET);
@@ -566,7 +582,7 @@ function normalizeState(source: Record<string, unknown> | null, saveTimestamp: n
   }
 
   // 5-wave zones / adaptation / Quick-Swap state.
-  const styleStreak = safeInt(source.styleStreak, 0, 0);
+  const styleStreak = safeInt(source.styleStreak, 0, 0, MAX_SAVE_STYLE_STREAK);
   const styleStreakStyle =
     typeof source.styleStreakStyle === 'string' && STYLE_ID_SET.has(source.styleStreakStyle)
       ? (source.styleStreakStyle as StyleId)
@@ -598,9 +614,11 @@ function normalizeState(source: Record<string, unknown> | null, saveTimestamp: n
     muted: rawAudio?.muted === true,
   };
 
-  // Bookkeeping.
-  const sourceSaved = Math.floor(safeFloat(source.lastSaved, 0, 0));
-  const lastSaved = saveTimestamp > 0 ? saveTimestamp : sourceSaved;
+  // Bookkeeping. Missing/absurd timestamps become 0 so the engine falls back
+  // to "now" and grants no offline reward instead of minting huge payouts.
+  const sourceSaved = sanitizeTimestamp(source.lastSaved);
+  const envelopeSaved = sanitizeTimestamp(saveTimestamp);
+  const lastSaved = envelopeSaved > 0 ? envelopeSaved : sourceSaved;
   const totalPlayTime = safeFloat(source.totalPlayTime, 0, 0);
 
   return {
@@ -716,7 +734,7 @@ export function deserializeState(rawPayload: unknown): EngineState {
   if (!outer) return cloneEngineState(DEFAULT_ENGINE_STATE);
 
   const stateRecord = asRecord(outer.state);
-  const updatedAt = Math.floor(safeFloat(outer.updatedAt, 0, 0));
+  const updatedAt = sanitizeTimestamp(outer.updatedAt);
   if (stateRecord) return normalizeState(stateRecord, updatedAt);
   if (looksLikeLegacyState(outer)) return normalizeState(outer, updatedAt);
   return cloneEngineState(DEFAULT_ENGINE_STATE);
@@ -841,6 +859,14 @@ export function stopAutoSave(): void {
     if (typeof window !== 'undefined') window.removeEventListener('pagehide', flushAutoSave);
     autoSaveListening = false;
   }
+}
+
+// Vite HMR: clear the interval and listeners before this module is replaced so
+// hot-reloads cannot leave a second auto-save loop behind.
+if (import.meta.hot) {
+  import.meta.hot.dispose(() => {
+    stopAutoSave();
+  });
 }
 
 /**
