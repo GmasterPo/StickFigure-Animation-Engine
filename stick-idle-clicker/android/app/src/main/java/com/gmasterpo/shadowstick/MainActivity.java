@@ -1,4 +1,4 @@
-package com.gmasterpo.stickdojo;
+package com.gmasterpo.shadowstick;
 
 import android.os.Bundle;
 import androidx.activity.EdgeToEdge;

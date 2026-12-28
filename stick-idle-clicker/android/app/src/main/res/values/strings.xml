@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Stick Dojo</string>
-    <string name="title_activity_main">Stick Dojo</string>
-    <string name="package_name">com.gmasterpo.stickdojo</string>
-    <string name="custom_url_scheme">com.gmasterpo.stickdojo</string>
+    <string name="app_name">Shadow Stick</string>
+    <string name="title_activity_main">Shadow Stick</string>
+    <string name="package_name">com.gmasterpo.shadowstick</string>
+    <string name="custom_url_scheme">com.gmasterpo.shadowstick</string>
 </resources>

@@ -86,13 +86,13 @@ jobs:
       - name: Upload debug APK
         uses: actions/upload-artifact@v4
         with:
-          name: stick-dojo-debug-apk
+          name: shadow-stick-debug-apk
           path: stick-idle-clicker/android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
 
       - name: Upload release AAB
         uses: actions/upload-artifact@v4
         with:
-          name: stick-dojo-release-aab
+          name: shadow-stick-release-aab
           path: stick-idle-clicker/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error

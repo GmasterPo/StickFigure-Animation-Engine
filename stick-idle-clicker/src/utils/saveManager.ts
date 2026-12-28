@@ -26,7 +26,7 @@ import { ProgressionTracker, type ProgressionSaveData } from '../engine/progress
  *
  * Writes go through `saveLocal(engineState)`:
  *   1. serialize + validate
- *   2. write to localStorage (key `stick_dojo_save_v1`)
+ *   2. write to localStorage (key `shadow-stick.save.v1`)
  *   3. invoke the optional CloudSyncAdapter (`cloudAdapter?.onSave?.(payload)`)
  *   4. arm the 10-second auto-save timer and the visibilitychange / pagehide flush
  * The cloud adapter is `undefined` by default: the game runs 100% offline and
@@ -34,20 +34,24 @@ import { ProgressionTracker, type ProgressionSaveData } from '../engine/progress
  * adapter with `setCloudAdapter` at startup when the build has a Supabase URL
  * and anon key; uploads are best-effort and never block local saves.
  *
- * Legacy saves (the old flat `stick-idle-clicker.save.v1` JSON written by
- * `src/engine/save.ts`) are migrated on the first `loadLocal()` call: fields are
- * merged with defaults, progression is seeded if missing, then the save is
- * written in the new envelope and the old key is removed.
+ * Legacy saves (the previous `stick_dojo_save_v1` envelope and the old flat
+ * `stick-idle-clicker.save.v1` JSON) are migrated on the first `loadLocal()`
+ * call: fields are merged with defaults, progression is seeded if missing, then
+ * the save is written under `SAVE_STORAGE_KEY` and the old key is removed.
  */
 
 /** Envelope schema version for `SerializedGameSave.saveVersion`. */
 export const SAVE_VERSION = 1;
 /** Versioned localStorage key that holds the SerializedGameSave envelope. */
-export const SAVE_STORAGE_KEY = 'stick_dojo_save_v1';
+export const SAVE_STORAGE_KEY = 'shadow-stick.save.v1';
+/** Previous envelope key (Stick Dojo era). Read once for migration, then removed. */
+export const LEGACY_ENVELOPE_KEY = 'stick_dojo_save_v1';
 /** Old flat engine save key (v1–v7). Read once for migration, then removed. */
 export const LEGACY_SAVE_KEY = 'stick-idle-clicker.save.v1';
 /** Audio settings key owned by `src/audio/sfx.ts` (snapshotted into state.audio). */
-export const AUDIO_SETTINGS_KEY = 'stick-idle-clicker.audio.v1';
+export const AUDIO_SETTINGS_KEY = 'shadow-stick.audio.v1';
+/** Previous audio settings key (Stick Idle era). Read once for migration, then removed. */
+export const LEGACY_AUDIO_SETTINGS_KEY = 'stick-idle-clicker.audio.v1';
 /** Auto-save cadence in milliseconds. */
 export const AUTO_SAVE_INTERVAL_MS = 10_000;
 
@@ -367,22 +371,35 @@ function filterIds<T extends string>(value: unknown, allowed: Set<string>, limit
 
 // ------------------------------------------------------------- audio helpers
 
-/** Read the current audio settings snapshot from their own localStorage key. */
+function parseAudioSettings(raw: string | null): AudioSettingsState | null {
+  if (!raw) return null;
+  try {
+    const data = asRecord(JSON.parse(raw));
+    if (!data) return null;
+    return {
+      sfxVolume: clampUnit(data.sfxVolume, DEFAULT_AUDIO_SETTINGS.sfxVolume),
+      musicVolume: clampUnit(data.musicVolume, DEFAULT_AUDIO_SETTINGS.musicVolume),
+      muted: data.muted === true,
+    };
+  } catch {
+    // Corrupt audio settings: treat as missing.
+    return null;
+  }
+}
+
+/**
+ * Read the current audio settings snapshot from their own localStorage key.
+ * A value under the old `stick-idle-clicker.audio.v1` key is migrated to the
+ * new key once, so players keep their volume and mute settings.
+ */
 export function readAudioSettingsSnapshot(): AudioSettingsState {
-  const raw = readStorage(AUDIO_SETTINGS_KEY);
-  if (raw) {
-    try {
-      const data = asRecord(JSON.parse(raw));
-      if (data) {
-        return {
-          sfxVolume: clampUnit(data.sfxVolume, DEFAULT_AUDIO_SETTINGS.sfxVolume),
-          musicVolume: clampUnit(data.musicVolume, DEFAULT_AUDIO_SETTINGS.musicVolume),
-          muted: data.muted === true,
-        };
-      }
-    } catch {
-      // Corrupt audio settings: use defaults.
-    }
+  const current = parseAudioSettings(readStorage(AUDIO_SETTINGS_KEY));
+  if (current) return current;
+  const legacy = parseAudioSettings(readStorage(LEGACY_AUDIO_SETTINGS_KEY));
+  if (legacy) {
+    writeStorage(AUDIO_SETTINGS_KEY, JSON.stringify(legacy));
+    removeStorage(LEGACY_AUDIO_SETTINGS_KEY);
+    return legacy;
   }
   return { ...DEFAULT_AUDIO_SETTINGS };
 }
@@ -707,22 +724,40 @@ export function deserializeState(rawPayload: unknown): EngineState {
 
 // ------------------------------------------------------------- local save / load
 
-/** True when either the new envelope key or a legacy save exists in localStorage. */
+/** True when the current key or either legacy save key exists in localStorage. */
 export function hasLocalSave(): boolean {
-  return readStorage(SAVE_STORAGE_KEY) !== null || readStorage(LEGACY_SAVE_KEY) !== null;
+  return (
+    readStorage(SAVE_STORAGE_KEY) !== null ||
+    readStorage(LEGACY_ENVELOPE_KEY) !== null ||
+    readStorage(LEGACY_SAVE_KEY) !== null
+  );
 }
 
 /**
  * Read the local save and return an EngineState. Order:
- *   1. `stick_dojo_save_v1` (SerializedGameSave envelope)
- *   2. `stick-idle-clicker.save.v1` (legacy flat save → migrated + rewritten, old key removed)
- *   3. DEFAULT_ENGINE_STATE clone (fresh game)
+ *   1. `shadow-stick.save.v1` (current SerializedGameSave envelope)
+ *   2. `stick_dojo_save_v1` (previous envelope → migrated + rewritten, old key removed)
+ *   3. `stick-idle-clicker.save.v1` (legacy flat save → migrated + rewritten, old key removed)
+ *   4. DEFAULT_ENGINE_STATE clone (fresh game)
  */
 export function loadLocal(): EngineState {
   const rawNew = readStorage(SAVE_STORAGE_KEY);
   if (rawNew !== null) {
     const parsed = parseJsonSafely(rawNew);
     if (asRecord(parsed)) return deserializeState(parsed);
+  }
+
+  const rawDojo = readStorage(LEGACY_ENVELOPE_KEY);
+  if (rawDojo !== null) {
+    const parsed = parseJsonSafely(rawDojo);
+    if (asRecord(parsed)) {
+      const migrated = deserializeState(parsed);
+      const payload = serializeState(migrated);
+      writeStorage(SAVE_STORAGE_KEY, JSON.stringify(payload));
+      notifyCloudAdapter(payload);
+      removeStorage(LEGACY_ENVELOPE_KEY);
+      return migrated;
+    }
   }
 
   const rawLegacy = readStorage(LEGACY_SAVE_KEY);
@@ -809,7 +844,7 @@ export function stopAutoSave(): void {
 }
 
 /**
- * Persist the live engine state to localStorage under `stick_dojo_save_v1`.
+ * Persist the live engine state to localStorage under `shadow-stick.save.v1`.
  * Steps: serialize → write → invoke `cloudAdapter.onSave` (if registered) →
  * arm the 10-second auto-save and the visibilitychange / pagehide flush.
  * Returns the written envelope (useful for tests and cloud upload).
@@ -823,9 +858,10 @@ export function saveLocal(engineState: EngineState): SerializedGameSave {
   return payload;
 }
 
-/** Remove the stored game save (new key and legacy key) and clear auto-save state. */
+/** Remove the stored game save (current and all legacy keys) and clear auto-save state. */
 export function clearLocal(): void {
   removeStorage(SAVE_STORAGE_KEY);
+  removeStorage(LEGACY_ENVELOPE_KEY);
   removeStorage(LEGACY_SAVE_KEY);
   lastSavedState = null;
 }

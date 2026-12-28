@@ -264,7 +264,7 @@ interface HitOptions {
 }
 
 /**
- * The idle clicker engine. Pure TypeScript: no React, no DOM and no canvas.
+ * The Shadow Stick game engine. Pure TypeScript: no React, no DOM and no canvas.
  * The React panel reads its public state, the canvas renderer reads getView(),
  * and both are driven by update(dt) from the render loop.
  */

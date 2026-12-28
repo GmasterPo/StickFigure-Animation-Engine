@@ -81,7 +81,7 @@ export function CombatViewport() {
       />
       {!bossActive && (
         <div className="viewport-tag" aria-hidden="true">
-          STICK IDLE
+          SHADOW STICK
         </div>
       )}
       {bossFarm?.challengeAvailable && (

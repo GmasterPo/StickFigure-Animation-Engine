@@ -188,7 +188,7 @@ export function seededRandom(seed: number): () => number {
  * and always varied. No backend or stored rotation is needed.
  */
 export function dailyQuestIdsForDate(dateKey: string): string[] {
-  const rng = seededRandom(hashString(`stick-idle-daily:${dateKey}`));
+  const rng = seededRandom(hashString(`shadow-stick-daily:${dateKey}`));
   const ids: string[] = [];
   for (const bucket of QUEST_BUCKETS) {
     const bucketQuests = DAILY_QUEST_POOL.filter((quest) => quest.bucket === bucket);

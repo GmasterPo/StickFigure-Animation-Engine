@@ -1,8 +1,8 @@
 {
-  "name": "stick-idle-clicker",
+  "name": "shadow-stick",
   "private": true,
   "version": "1.0.0",
-  "description": "2D side-scrolling stick-figure idle clicker for mobile web and Android (Capacitor).",
+  "description": "Shadow Stick — a 2D side-scrolling stick-figure game for mobile web and Android (Capacitor).",
   "type": "module",
   "scripts": {
     "dev": "vite",

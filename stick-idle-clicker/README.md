@@ -1,7 +1,7 @@
-# Stick Idle
+# Shadow Stick
 
-A 2D side-scrolling stick-figure idle clicker built with React, TypeScript and
-Vite, packaged for Android with Capacitor. Mobile portrait first.
+A 2D side-scrolling stick-figure game built with React, TypeScript and Vite,
+packaged for Android with Capacitor. Mobile portrait first.
 
 - **Top 40%** — HTML5 Canvas combat lane: fixed hero at ~30% from the left, three
   parallax layers, enemies sliding in from the right. Scrolling stops in `COMBAT`.
@@ -38,7 +38,7 @@ src/
     combat.ts    enemy HP, gold drops, approach speed, shield mitigation, offline gold
     save.ts      localStorage read/write, v1 -> v2 save migration
     game.ts      GameEngine: multi-enemy combat, style passives, belts, economy, save/offline
-    instance.ts  shared singleton (+ window.__stickIdle dev hook)
+    instance.ts  shared singleton (+ window.__shadowStick dev hook)
   canvas/
     rig.ts       forward kinematics and keyframe interpolation
     renderer.ts  Canvas 2D drawing: background, figures, weapons, juice, HUD
@@ -108,9 +108,9 @@ references/    PNG pose guides (visual reference only, never bundled)
   hidden or closed. On reopen, gold earned while away is estimated from DPS,
   current wave enemy HP, gold multiplier and elapsed time (minimum 15 seconds).
   The result is shown in a "While you were away" popup.
-- Save schema v2 keeps the same key (`stick-idle-clicker.save.v1`). Legacy v1
-  saves migrate on load: Boxing is unlocked at White Belt Lv. 1 and every style
-  starts with zero XP.
+- Saves are stored under `shadow-stick.save.v1`. Older keys (`stick_dojo_save_v1`,
+  `stick-idle-clicker.save.v1`) migrate on first load; legacy v1 saves unlock
+  Boxing at White Belt Lv. 1 and every style starts with zero XP.
 
 ## Martial arts system
 
@@ -291,7 +291,7 @@ button lists and shows them for comparison against the procedural rig. See
 ## Android (Capacitor)
 
 The project is configured with `capacitor.config.ts` (`appId:
-com.gmasterpo.stickidle`, `webDir: dist`).
+com.gmasterpo.shadowstick`, `webDir: dist`).
 
 One-time platform setup (needs the Android folder committed or generated):
 
@@ -311,16 +311,16 @@ npm run cap:sync          # build + npx cap sync android
 1. Create a release keystore once (keep it outside the repo):
 
    ```bash
-   keytool -genkey -v -keystore ~/stick-idle-release.keystore -alias stickidle \
+   keytool -genkey -v -keystore ~/shadow-stick-release.keystore -alias shadowstick \
      -keyalg RSA -keysize 2048 -validity 10000
    ```
 
 2. Create `android/keystore.properties` (git-ignored) with:
 
    ```properties
-   storeFile=/absolute/path/to/stick-idle-release.keystore
+   storeFile=/absolute/path/to/shadow-stick-release.keystore
    storePassword=...
-   keyAlias=stickidle
+   keyAlias=shadowstick
    keyPassword=...
    ```
 

@@ -1,4 +1,4 @@
--- Stick Dojo cloud saves: Supabase schema `shadow_stick`, table `profiles`.
+-- Shadow Stick cloud saves: Supabase schema `shadow_stick`, table `profiles`.
 --
 -- Matches the live project schema:
 --   shadow_stick.profiles (

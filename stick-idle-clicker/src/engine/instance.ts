@@ -7,5 +7,5 @@ export const game = new GameEngine();
 
 if (import.meta.env.DEV && typeof window !== 'undefined') {
   // Handy for debugging and automated checks in dev builds only.
-  (window as unknown as Record<string, unknown>).__stickIdle = { game, formatDecimal, Decimal };
+  (window as unknown as Record<string, unknown>).__shadowStick = { game, formatDecimal, Decimal };
 }

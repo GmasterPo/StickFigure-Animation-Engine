@@ -22,7 +22,9 @@ import { setCloudAdapter, type CloudSyncAdapter, type SerializedGameSave } from 
 export const CLOUD_SCHEMA = 'shadow_stick';
 export const CLOUD_TABLE = 'profiles';
 
-const CLOUD_AUTH_STORAGE_KEY = 'stick_dojo_cloud_auth_v1';
+const CLOUD_AUTH_STORAGE_KEY = 'shadow-stick.cloud_auth.v1';
+/** Previous Supabase auth storage key (Stick Dojo era); migrated once on first use. */
+const LEGACY_CLOUD_AUTH_STORAGE_KEY = 'stick_dojo_cloud_auth_v1';
 const AUTH_RETRY_MS = 30_000;
 
 // Inlined at build time by vite.config.ts `define`. Only these two values are
@@ -57,10 +59,29 @@ export function isCloudSyncConfigured(): boolean {
   return Boolean(SUPABASE_URL && SUPABASE_ANON_KEY);
 }
 
+/** Move a saved Supabase session from the old storage key to the new one. */
+function migrateLegacyAuthStorage(): void {
+  try {
+    if (typeof localStorage === 'undefined') return;
+    if (localStorage.getItem(CLOUD_AUTH_STORAGE_KEY) === null) {
+      const legacy = localStorage.getItem(LEGACY_CLOUD_AUTH_STORAGE_KEY);
+      if (legacy !== null) {
+        localStorage.setItem(CLOUD_AUTH_STORAGE_KEY, legacy);
+        localStorage.removeItem(LEGACY_CLOUD_AUTH_STORAGE_KEY);
+        return;
+      }
+    }
+    localStorage.removeItem(LEGACY_CLOUD_AUTH_STORAGE_KEY);
+  } catch {
+    // Storage can be blocked; supabase-js then uses its in-memory fallback.
+  }
+}
+
 function getClient(): SupabaseClient | null {
   if (!isCloudSyncConfigured()) return null;
   if (client) return client;
   try {
+    migrateLegacyAuthStorage();
     client = createClient(SUPABASE_URL, SUPABASE_ANON_KEY, {
       auth: {
         storageKey: CLOUD_AUTH_STORAGE_KEY,

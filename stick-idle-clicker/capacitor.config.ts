@@ -1,8 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 const config: CapacitorConfig = {
-  appId: 'com.gmasterpo.stickdojo',
-  appName: 'Stick Dojo',
+  appId: 'com.gmasterpo.shadowstick',
+  appName: 'Shadow Stick',
   webDir: 'dist',
   backgroundColor: '#0b0f17',
   server: {

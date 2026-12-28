@@ -20,7 +20,9 @@ export interface AudioSettingsState {
 }
 
 /** localStorage key for the persisted audio settings. */
-export const AUDIO_SETTINGS_KEY = 'stick-idle-clicker.audio.v1';
+export const AUDIO_SETTINGS_KEY = 'shadow-stick.audio.v1';
+/** Previous audio settings key (Stick Idle era); migrated once on first load. */
+const LEGACY_AUDIO_SETTINGS_KEY = 'stick-idle-clicker.audio.v1';
 
 const DEFAULT_SETTINGS: AudioSettingsState = { sfxVolume: 0.7, musicVolume: 0.5, muted: false };
 
@@ -35,7 +37,16 @@ class AudioSettings {
 
   constructor() {
     try {
-      const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(AUDIO_SETTINGS_KEY);
+      if (typeof localStorage === 'undefined') return;
+      let raw = localStorage.getItem(AUDIO_SETTINGS_KEY);
+      if (raw === null) {
+        const legacyRaw = localStorage.getItem(LEGACY_AUDIO_SETTINGS_KEY);
+        if (legacyRaw !== null) {
+          raw = legacyRaw;
+          localStorage.setItem(AUDIO_SETTINGS_KEY, legacyRaw);
+          localStorage.removeItem(LEGACY_AUDIO_SETTINGS_KEY);
+        }
+      }
       if (raw) {
         const data = JSON.parse(raw) as Partial<AudioSettingsState> | null;
         if (data && typeof data === 'object') {

@@ -19,8 +19,8 @@ import {
  *
  * Serialization and localStorage persistence now live in
  * `src/utils/saveManager.ts` (the single source of truth):
- *   - storage envelope: `SerializedGameSave` (`saveVersion: 1`) under `stick_dojo_save_v1`
- *   - legacy flat key `stick-idle-clicker.save.v1` is migrated on first load
+ *   - storage envelope: `SerializedGameSave` (`saveVersion: 1`) under `shadow-stick.save.v1`
+ *   - previous keys `stick_dojo_save_v1` and `stick-idle-clicker.save.v1` are migrated on first load
  *   - optional `CloudSyncAdapter` hook lives in saveManager (unset for offline play)
  *
  * This file keeps the engine's own `SaveData` (flat v7 shape) so `GameEngine`

@@ -35,10 +35,10 @@ if (keystorePropertiesFile.exists()) {
 def hasReleaseKeystore = releaseStoreFile != null && releaseStoreFile.exists()
 
 android {
-    namespace = "com.gmasterpo.stickdojo"
+    namespace = "com.gmasterpo.shadowstick"
     compileSdk = rootProject.ext.compileSdkVersion
     defaultConfig {
-        applicationId "com.gmasterpo.stickdojo"
+        applicationId "com.gmasterpo.shadowstick"
         minSdkVersion rootProject.ext.minSdkVersion
         versionCode 1
         versionName "1.0"

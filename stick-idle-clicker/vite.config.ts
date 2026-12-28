@@ -26,7 +26,7 @@ function listReferenceGuides(): string[] {
  */
 function referenceGuidesPlugin(): Plugin {
   return {
-    name: 'stick-idle-reference-guides',
+    name: 'shadow-stick-reference-guides',
     apply: 'serve',
     configureServer(server) {
       server.middlewares.use('/references/manifest.json', (_req, res) => {
