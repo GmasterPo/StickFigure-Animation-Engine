@@ -7,7 +7,6 @@ import { sfx } from './audio/sfx';
 import { CombatViewport } from './components/CombatViewport';
 import { OfflineModal } from './components/OfflineModal';
 import { ProgressionToasts } from './components/ProgressionToasts';
-import { ReferenceGuides } from './components/ReferenceGuides';
 import { UpgradePanel } from './components/UpgradePanel';
 import { game } from './engine/instance';
 
@@ -84,7 +83,6 @@ export default function App() {
       <UpgradePanel />
       <ProgressionToasts />
       <OfflineModal />
-      <ReferenceGuides />
     </div>
   );
 }
