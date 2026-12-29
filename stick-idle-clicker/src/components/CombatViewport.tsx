@@ -1,4 +1,4 @@
-import { useEffect, useRef, type CSSProperties, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react';
 import { CombatRenderer } from '../canvas/renderer';
 import { STYLE_BY_ID } from '../data/styles';
 import { game } from '../engine/instance';
@@ -25,6 +25,9 @@ let activeViewportFrame = 0;
 export function CombatViewport() {
   const wrapRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
+  const rendererRef = useRef<CombatRenderer | null>(null);
+  const dev = import.meta.env.DEV;
+  const [poseGuides, setPoseGuides] = useState(false);
   useGameState();
   const bossActive = game.isBossActive();
   const bossFarm = game.getBossFarm();
@@ -37,6 +40,7 @@ export function CombatViewport() {
     if (!wrap || !canvas) return;
 
     const renderer = new CombatRenderer(canvas);
+    rendererRef.current = renderer;
 
     const applySize = () => {
       const rect = wrap.getBoundingClientRect();
@@ -73,9 +77,14 @@ export function CombatViewport() {
       running = false;
       cancelAnimationFrame(raf);
       if (activeViewportFrame === raf) activeViewportFrame = 0;
+      if (rendererRef.current === renderer) rendererRef.current = null;
       observer.disconnect();
     };
   }, []);
+
+  useEffect(() => {
+    rendererRef.current?.setPoseGuides(poseGuides);
+  }, [poseGuides]);
 
   const handlePointerDown = (event: PointerEvent<HTMLCanvasElement>) => {
     event.preventDefault();
@@ -111,6 +120,17 @@ export function CombatViewport() {
           <span className="boss-challenge-sub">
             Stage {bossFarm.bossWave} · Auto-Farm Wave {bossFarm.farmWave}
           </span>
+        </button>
+      )}
+      {dev && (
+        <button
+          type="button"
+          className={`pose-guides-toggle ${poseGuides ? 'active' : ''}`}
+          onClick={() => setPoseGuides((value) => !value)}
+          aria-pressed={poseGuides}
+          data-testid="pose-guides-toggle"
+        >
+          {poseGuides ? 'Hide pose guides' : 'Pose guides'}
         </button>
       )}
       <div

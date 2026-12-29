@@ -1,10 +1,29 @@
 import { BALANCE } from '../data/balance';
 import { BOSS_BY_ID, BOSS_COUNTER_ZONE_RADIUS, BOSS_STROKE_MULT, type BossId } from '../data/bosses';
 import { ENEMY_BY_ID, type EnemyEmblem, type EnemyWeapon } from '../data/enemies';
-import { STYLE_BY_ID, type JointPose, type StrikeDef, type StyleId, type TrailKind } from '../data/styles';
+import { STANCE_BLEND_SECONDS, animateStance, blendStance, type StanceDef, type StanceTargets } from '../data/stances';
+import {
+  STYLE_BY_ID,
+  type JointPose,
+  type MartialStyle,
+  type StrikeDef,
+  type StyleId,
+  type TrailKind,
+} from '../data/styles';
 import { WEAPON_BY_ID, type WeaponDef, type WeaponId } from '../data/weapons';
 import type { BossView, EnemyView, FloatKind, GameView } from '../engine/types';
-import { computeRig, runPose, sampleIdlePose, sampleStrikePose, type Rig, type Vec } from './rig';
+import {
+  computeRig,
+  computeStancePose,
+  jointAngleDeg,
+  runPose,
+  sampleIdlePose,
+  sampleStancePose,
+  sampleStrikePose,
+  stanceForStyle,
+  type Rig,
+  type Vec,
+} from './rig';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -1421,6 +1440,13 @@ export class CombatRenderer {
   private height = 0;
   private dpr = 1;
   private readonly stars: Star[] = [];
+  // Stance transition state: targets blend from the previous style to the new one.
+  private stanceFrom: StanceTargets | null = null;
+  private stanceToDef: StanceDef | null = null;
+  private stanceStyleId: StyleId | null = null;
+  private stanceBlendStartMs = 0;
+  /** Dev-only POSE GUIDES overlay (joints, knee angles, ground plane). */
+  private poseGuides = false;
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -1440,6 +1466,38 @@ export class CombatRenderer {
         phase: rand() * TAU,
       });
     }
+  }
+
+  /** Dev POSE GUIDES overlay toggle: draws joints, knee angles and the ground line. */
+  setPoseGuides(enabled: boolean): void {
+    this.poseGuides = enabled;
+  }
+
+  private currentStanceTargets(time: number, nowMs: number): StanceTargets | null {
+    if (!this.stanceToDef) return null;
+    const animated = animateStance(this.stanceToDef.targets, this.stanceToDef.motion, time);
+    if (!this.stanceFrom) return animated;
+    const raw = clamp01((nowMs - this.stanceBlendStartMs) / (STANCE_BLEND_SECONDS * 1000));
+    if (raw >= 1) {
+      this.stanceFrom = null;
+      return animated;
+    }
+    const eased = raw * raw * (3 - 2 * raw);
+    return blendStance(this.stanceFrom, animated, eased);
+  }
+
+  /** Current animated stance targets, blending from the previous style over ~180 ms. */
+  private resolveStanceTargets(styleId: StyleId, time: number, nowMs: number): StanceTargets {
+    const def = stanceForStyle(styleId, STYLE_BY_ID[styleId].idle);
+    if (this.stanceStyleId !== styleId) {
+      // Snapshot what is on screen now so a style toggle never pops.
+      const previous = this.currentStanceTargets(time, nowMs);
+      this.stanceFrom = previous;
+      this.stanceBlendStartMs = nowMs;
+      this.stanceStyleId = styleId;
+    }
+    this.stanceToDef = def;
+    return this.currentStanceTargets(time, nowMs) ?? animateStance(def.targets, def.motion, time);
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -1696,19 +1754,23 @@ export class CombatRenderer {
     const style = STYLE_BY_ID[view.styleId];
     const weapon = WEAPON_BY_ID[view.weaponId];
     const hero = view.hero;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : view.time * 1000;
+    // Idle, strike start and strike recovery all build on the blended stance so
+    // switching between styles transforms the whole joint chain smoothly.
+    const stancePose = computeStancePose(this.resolveStanceTargets(view.styleId, view.time, nowMs));
     let pose: JointPose;
     let activeStrike: StrikeDef | null = null;
     if (hero.attack) {
       activeStrike = hero.attack.strike;
-      pose = sampleStrikePose(style.idle, hero.attack.strike, hero.attack.progress);
+      pose = sampleStrikePose(stancePose, hero.attack.strike, hero.attack.progress);
     } else if (view.phase === 'RUNNING') {
       pose = runPose(view.time * 9.5);
     } else if (hero.tapAnim > 0) {
       const progress = 1 - hero.tapAnim / hero.tapDuration;
       activeStrike = style.strikes[0];
-      pose = sampleStrikePose(style.idle, style.strikes[0], clamp01(progress));
+      pose = sampleStrikePose(stancePose, style.strikes[0], clamp01(progress));
     } else {
-      pose = sampleIdlePose(style.idle, view.time);
+      pose = stancePose;
     }
     if (hero.flinch > 0) pose = applyFlinch(pose, hero.flinch);
     const rig = computeRig(pose);
@@ -1900,6 +1962,148 @@ export class CombatRenderer {
       ctx2.fill();
       ctx2.restore();
     }
+    if (this.poseGuides) this.drawPoseGuides(rig, heroX, groundY, rigScale, style);
+  }
+
+  /**
+   * Dev-only POSE GUIDES overlay: draws the joint chain, ground plane, facing
+   * arrow and interior knee angles so stance silhouettes can be checked.
+   */
+  private drawPoseGuides(rig: Rig, heroX: number, groundY: number, rigScale: number, style: MartialStyle): void {
+    const { ctx } = this;
+    const hipScreenY = groundY - rig.anchorY * rigScale;
+    const inv = 1 / Math.max(0.2, rigScale);
+    ctx.save();
+    ctx.translate(heroX, hipScreenY);
+    ctx.scale(rigScale, rigScale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Ground plane: anchorY maps to the screen groundY line.
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+    ctx.lineWidth = 1.2 * inv;
+    ctx.setLineDash([4 * inv, 3 * inv]);
+    ctx.beginPath();
+    ctx.moveTo(-32, rig.anchorY);
+    ctx.lineTo(50, rig.anchorY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Facing arrow (+X).
+    const arrowY = rig.anchorY - 12;
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.9)';
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.9)';
+    ctx.lineWidth = 1.4 * inv;
+    ctx.beginPath();
+    ctx.moveTo(-30, arrowY);
+    ctx.lineTo(-16, arrowY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-16, arrowY);
+    ctx.lineTo(-19.5, arrowY - 2.2);
+    ctx.lineTo(-19.5, arrowY + 2.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Guide skeleton lines.
+    const guideLinear = (points: Vec[], color: string, width = 1.3) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width * inv;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i].x, points[i].y);
+      ctx.stroke();
+    };
+    guideLinear([rig.hip, rig.neck, rig.head], 'rgba(134, 239, 172, 0.85)');
+    guideLinear([rig.hipFront, rig.hipBack], 'rgba(134, 239, 172, 0.65)');
+    guideLinear([rig.shoulderFront, rig.shoulderBack], 'rgba(134, 239, 172, 0.65)');
+    guideLinear([rig.hipFront, rig.kneeFront, rig.ankleFront, rig.toeFront], 'rgba(251, 191, 36, 0.9)');
+    guideLinear([rig.hipBack, rig.kneeBack, rig.ankleBack, rig.toeBack], 'rgba(244, 114, 182, 0.9)');
+    guideLinear([rig.shoulderFront, rig.elbowFront, rig.handFront, rig.handTipFront], 'rgba(96, 165, 250, 0.85)');
+    guideLinear([rig.shoulderBack, rig.elbowBack, rig.handBack, rig.handTipBack], 'rgba(167, 139, 250, 0.85)');
+
+    // Joint markers.
+    const dot = (p: Vec, r: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, TAU);
+      ctx.fill();
+    };
+    dot(rig.hip, 1.9, '#86efac');
+    dot(rig.neck, 1.6, '#86efac');
+    dot(rig.shoulderFront, 1.8, '#93c5fd');
+    dot(rig.shoulderBack, 1.8, '#c4b5fd');
+    dot(rig.elbowFront, 1.9, '#60a5fa');
+    dot(rig.elbowBack, 1.9, '#a78bfa');
+    dot(rig.handFront, 1.9, '#60a5fa');
+    dot(rig.handBack, 1.9, '#a78bfa');
+    dot(rig.hipFront, 2, '#fbbf24');
+    dot(rig.hipBack, 2, '#f472b6');
+    dot(rig.kneeFront, 2.5, '#fbbf24');
+    dot(rig.kneeBack, 2.5, '#f472b6');
+    dot(rig.ankleFront, 2, '#fbbf24');
+    dot(rig.ankleBack, 2, '#f472b6');
+
+    // Ground contact rings on each foot.
+    const contactFoot = (ankle: Vec, toe: Vec): Vec =>
+      Math.abs(ankle.y - rig.anchorY) <= Math.abs(toe.y - rig.anchorY) ? ankle : toe;
+    for (const p of [contactFoot(rig.ankleFront, rig.toeFront), contactFoot(rig.ankleBack, rig.toeBack)]) {
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.4 * inv;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.8, 0, TAU);
+      ctx.stroke();
+    }
+
+    // Knee angles: arc between thigh and shin plus the hip-ankle chord.
+    const drawKnee = (label: string, hip: Vec, knee: Vec, ankle: Vec, color: string) => {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+      ctx.lineWidth = 0.8 * inv;
+      ctx.setLineDash([2.5 * inv, 2.5 * inv]);
+      ctx.beginPath();
+      ctx.moveTo(hip.x, hip.y);
+      ctx.lineTo(ankle.x, ankle.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const a1 = Math.atan2(hip.y - knee.y, hip.x - knee.x);
+      let diff = Math.atan2(ankle.y - knee.y, ankle.x - knee.x) - a1;
+      while (diff > Math.PI) diff -= TAU;
+      while (diff < -Math.PI) diff += TAU;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5 * inv;
+      ctx.beginPath();
+      ctx.arc(knee.x, knee.y, 6.5, a1, a1 + diff, diff < 0);
+      ctx.stroke();
+      const angle = Math.round(jointAngleDeg(hip, knee, ankle));
+      const lx = Math.max(knee.x, (hip.x + ankle.x) / 2) + 4;
+      const ly = knee.y + (label === 'F' ? -7 : 5);
+      const text = `${label} ${angle}°`;
+      ctx.font = `800 ${9 * inv}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.5 * inv;
+      ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';
+      ctx.strokeText(text, lx, ly);
+      ctx.fillStyle = color;
+      ctx.fillText(text, lx, ly);
+    };
+    drawKnee('F', rig.hipFront, rig.kneeFront, rig.ankleFront, '#fbbf24');
+    drawKnee('B', rig.hipBack, rig.kneeBack, rig.ankleBack, '#f472b6');
+
+    ctx.restore();
+
+    // Style label in screen space, clear of the figure.
+    ctx.save();
+    ctx.font = '800 9px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const label = `POSE GUIDES · ${style.name.toUpperCase()}`;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';
+    ctx.strokeText(label, 10, 32);
+    ctx.fillStyle = 'rgba(226, 236, 255, 0.9)';
+    ctx.fillText(label, 10, 32);
+    ctx.restore();
   }
 
   /**
@@ -1993,7 +2197,9 @@ export class CombatRenderer {
     ctx.clearRect(0, 0, w, h);
     const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
     const strike = style.strikes[0];
-    const pose = progress === null ? sampleIdlePose(style.idle, now) : sampleStrikePose(style.idle, strike, progress);
+    const stance = stanceForStyle(styleId, style.idle);
+    const basePose = sampleStancePose(stance, now);
+    const pose = progress === null ? basePose : sampleStrikePose(basePose, strike, progress);
     const rig = computeRig(pose);
     const scale = h / 150;
     const groundY = h * 0.9;

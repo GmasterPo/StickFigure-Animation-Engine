@@ -5,7 +5,15 @@ import {
   type JointPose,
   type Keyframe,
   type StrikeDef,
+  type StyleId,
 } from '../data/styles';
+import {
+  DEFAULT_STANCE_MOTION,
+  STANCE_DEFS,
+  animateStance,
+  type StanceDef,
+  type StanceTargets,
+} from '../data/stances';
 
 export interface Vec {
   x: number;
@@ -59,6 +67,11 @@ const SHOULDER_T = 0.84;
 const SHOULDER_WIDTH = 4.4;
 const HIP_WIDTH = 2.4;
 
+/** Leg pole: knees always bend forward (+X), never backward or inverted. */
+const LEG_POLE: Vec = { x: 1, y: -0.2 };
+/** Arm pole: elbows drop down and tuck toward the ribs. */
+const ARM_POLE: Vec = { x: 0, y: 1 };
+
 /** Unit vector for the spec convention: 0 = down, +90 = forward (+X), +180 = up. */
 function d(deg: number): Vec {
   const r = deg * DEG;
@@ -69,8 +82,17 @@ function add(a: Vec, b: Vec): Vec {
   return { x: a.x + b.x, y: a.y + b.y };
 }
 
+function sub(a: Vec, b: Vec): Vec {
+  return { x: a.x - b.x, y: a.y - b.y };
+}
+
 function mul(v: Vec, scale: number): Vec {
   return { x: v.x * scale, y: v.y * scale };
+}
+
+/** Absolute segment angle in the pose convention from a vector (0 = down, +90 = forward). */
+function angleOf(v: Vec): number {
+  return Math.atan2(v.x, v.y) / DEG;
 }
 
 /** Screen-space rotation around the hip for `spin` (degrees, positive = clockwise on screen). */
@@ -82,9 +104,63 @@ function rotate(v: Vec, deg: number): Vec {
   return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
 }
 
+export interface TwoBoneSolution {
+  mid: Vec;
+  end: Vec;
+}
+
+/**
+ * Analytic two-bone IK solver.
+ *
+ * The mid joint bends toward `pole` (a direction hint, not a target point).
+ * The end joint is clamped to the reachable range [|upper-lower|, upper+lower]
+ * so the limb never hyperextends or folds through itself.
+ */
+export function solveTwoBoneIK(root: Vec, target: Vec, upper: number, lower: number, pole: Vec): TwoBoneSolution {
+  const dx = target.x - root.x;
+  const dy = target.y - root.y;
+  const raw = Math.hypot(dx, dy);
+  const minReach = Math.abs(upper - lower) + 0.5;
+  const maxReach = upper + lower - 0.05;
+  const dist = Math.min(maxReach, Math.max(minReach, raw));
+  let ux = 0;
+  let uy = 1;
+  if (raw > 1e-6) {
+    ux = dx / raw;
+    uy = dy / raw;
+  }
+  const along = (upper * upper - lower * lower + dist * dist) / (2 * dist);
+  const height = Math.sqrt(Math.max(0, upper * upper - along * along));
+  // Perpendicular to the root->target line; flip it to point toward the pole.
+  let px = -uy;
+  let py = ux;
+  if (px * pole.x + py * pole.y < 0) {
+    px = -px;
+    py = -py;
+  }
+  return {
+    mid: { x: root.x + ux * along + px * height, y: root.y + uy * along + py * height },
+    end: { x: root.x + ux * dist, y: root.y + uy * dist },
+  };
+}
+
+/** Interior angle (degrees) at joint `b` between segments b->a and b->c. */
+export function jointAngleDeg(a: Vec, b: Vec, c: Vec): number {
+  const v1 = sub(a, b);
+  const v2 = sub(c, b);
+  const n = Math.hypot(v1.x, v1.y) * Math.hypot(v2.x, v2.y);
+  if (n < 1e-6) return 180;
+  const cos = Math.max(-1, Math.min(1, (v1.x * v2.x + v1.y * v2.y) / n));
+  return Math.acos(cos) / DEG;
+}
+
 /**
  * Forward kinematics for the procedural stick-figure rig.
  * 0 degrees points straight down, +90 forward (+X), +180 straight up.
+ *
+ * Legs are solved with two-bone IK from each hip to its foot target so the
+ * knees always bend forward toward the facing direction (+X) with a natural
+ * flexion, even when a pose's raw joint angles would hyperextend.
  */
 export function computeRig(pose: JointPose): Rig {
   const torsoA = 180 - pose.torsoLean;
@@ -109,17 +185,26 @@ export function computeRig(pose: JointPose): Rig {
   const handBack = add(elbowBack, mul(d(pose.elbowBack), FOREARM));
   const handTipBack = add(handBack, mul(d(pose.elbowBack), HAND));
 
-  // Legs: (hip, knee) angles are absolute thigh/shin angles.
+  // Legs: the authored angles give the ankle targets, then IK places the knee
+  // on the forward side of the hip-ankle line.
   const hipFrontRaw: Vec = { x: HIP_WIDTH, y: 0 };
   const hipBackRaw: Vec = { x: -HIP_WIDTH, y: 0 };
 
-  const kneeFrontRaw = add(hipFrontRaw, mul(d(pose.legFront), THIGH));
-  const ankleFrontRaw = add(kneeFrontRaw, mul(d(pose.kneeFront), SHIN));
-  const toeFrontRaw = add(ankleFrontRaw, mul(d(pose.kneeFront + 90 + pose.footFront), FOOT));
+  const rawAnkleFront = add(hipFrontRaw, add(mul(d(pose.legFront), THIGH), mul(d(pose.kneeFront), SHIN)));
+  const rawAnkleBack = add(hipBackRaw, add(mul(d(pose.legBack), THIGH), mul(d(pose.kneeBack), SHIN)));
 
-  const kneeBackRaw = add(hipBackRaw, mul(d(pose.legBack), THIGH));
-  const ankleBackRaw = add(kneeBackRaw, mul(d(pose.kneeBack), SHIN));
-  const toeBackRaw = add(ankleBackRaw, mul(d(pose.kneeBack + 90 + pose.footBack), FOOT));
+  const legFrontIK = solveTwoBoneIK(hipFrontRaw, rawAnkleFront, THIGH, SHIN, LEG_POLE);
+  const legBackIK = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE);
+
+  const kneeFrontRaw = legFrontIK.mid;
+  const ankleFrontRaw = legFrontIK.end;
+  const kneeBackRaw = legBackIK.mid;
+  const ankleBackRaw = legBackIK.end;
+
+  const shinFrontAngle = angleOf(sub(ankleFrontRaw, kneeFrontRaw));
+  const shinBackAngle = angleOf(sub(ankleBackRaw, kneeBackRaw));
+  const toeFrontRaw = add(ankleFrontRaw, mul(d(shinFrontAngle + 90 + pose.footFront), FOOT));
+  const toeBackRaw = add(ankleBackRaw, mul(d(shinBackAngle + 90 + pose.footBack), FOOT));
 
   // Spin the whole body around the hip, then apply the hip offset.
   const spin = pose.spin;
@@ -164,6 +249,121 @@ export function computeRig(pose: JointPose): Rig {
     toeBack: placeRaw(rToeBack),
     anchorY,
   };
+}
+
+// ------------------------------------------------------- stance solving
+
+/** Ankle height in ground space for a foot pitch (0 = flat, negative = heel raised). */
+function stanceAnkle(pitchDeg: number, x: number): Vec {
+  return { x, y: FOOT * Math.sin(Math.min(0, pitchDeg) * DEG) };
+}
+
+/**
+ * Solves stance targets into joint angles.
+ * Legs use two-bone IK with the forward knee pole; arms use two-bone IK with
+ * the elbow pole so the guard stays tucked and both feet stay on the ground.
+ */
+export function computeStancePose(t: StanceTargets): JointPose {
+  const hip: Vec = { x: t.hipX, y: t.hipY };
+  const torsoA = 180 - t.torsoLean;
+  const torso = d(torsoA);
+  const fwd = d(90 - t.torsoLean);
+  const shoulderCenter = add(hip, mul(torso, TORSO_LEN * SHOULDER_T));
+  const shoulderFront = add(shoulderCenter, mul(fwd, SHOULDER_WIDTH));
+  const shoulderBack = add(shoulderCenter, mul(fwd, -SHOULDER_WIDTH));
+  const hipFront: Vec = { x: hip.x + HIP_WIDTH, y: hip.y };
+  const hipBack: Vec = { x: hip.x - HIP_WIDTH, y: hip.y };
+
+  const legFront = solveTwoBoneIK(hipFront, stanceAnkle(t.footFrontPitch, t.footFrontX), THIGH, SHIN, LEG_POLE);
+  const legBack = solveTwoBoneIK(hipBack, stanceAnkle(t.footBackPitch, t.footBackX), THIGH, SHIN, LEG_POLE);
+  const armFront = solveTwoBoneIK(
+    shoulderFront,
+    { x: t.handFrontX, y: t.handFrontY },
+    UPPER_ARM,
+    FOREARM,
+    ARM_POLE,
+  );
+  const armBack = solveTwoBoneIK(shoulderBack, { x: t.handBackX, y: t.handBackY }, UPPER_ARM, FOREARM, ARM_POLE);
+
+  const legFrontAngle = angleOf(sub(legFront.mid, hipFront));
+  const shinFrontAngle = angleOf(sub(legFront.end, legFront.mid));
+  const legBackAngle = angleOf(sub(legBack.mid, hipBack));
+  const shinBackAngle = angleOf(sub(legBack.end, legBack.mid));
+
+  return {
+    ...NEUTRAL_POSE,
+    hipX: t.hipX,
+    hipY: 0,
+    spin: 0,
+    torsoLean: t.torsoLean,
+    head: t.head,
+    armFront: angleOf(sub(armFront.mid, shoulderFront)),
+    elbowFront: angleOf(sub(armFront.end, armFront.mid)),
+    armBack: angleOf(sub(armBack.mid, shoulderBack)),
+    elbowBack: angleOf(sub(armBack.end, armBack.mid)),
+    legFront: legFrontAngle,
+    kneeFront: shinFrontAngle,
+    // Stance foot pitch is absolute: 0 = flat, negative = heel raised.
+    footFront: t.footFrontPitch - shinFrontAngle,
+    legBack: legBackAngle,
+    kneeBack: shinBackAngle,
+    footBack: t.footBackPitch - shinBackAngle,
+  };
+}
+
+const DERIVED_STANCE_CACHE = new Map<StyleId, StanceDef>();
+
+/**
+ * Stance definition for a style: explicit targets for Boxing and Taekwondo,
+ * or targets derived from the style's authored idle pose for all other styles.
+ */
+export function stanceForStyle(styleId: StyleId, idle: JointPose): StanceDef {
+  const explicit = STANCE_DEFS[styleId];
+  if (explicit) return explicit;
+  const cached = DERIVED_STANCE_CACHE.get(styleId);
+  if (cached) return cached;
+  const rig = computeRig(idle);
+  const hipX = rig.hip.x;
+  const footFrontX = rig.ankleFront.x;
+  const footBackX = rig.ankleBack.x;
+  // Keep both feet within leg reach with a slight, natural knee bend even when
+  // the authored idle angles would hyperextend a leg.
+  const maxReach = THIGH + SHIN - 0.05;
+  const reachHeight = (footX: number, hipJointedX: number): number => {
+    const dx = footX - hipJointedX;
+    return Math.sqrt(Math.max(1, maxReach * maxReach - dx * dx)) - 0.8;
+  };
+  const oldHeight = rig.anchorY - rig.hip.y;
+  const hipHeight = Math.min(
+    oldHeight,
+    reachHeight(footFrontX, hipX + HIP_WIDTH),
+    reachHeight(footBackX, hipX - HIP_WIDTH),
+  );
+  const armDrop = oldHeight - hipHeight;
+  const derived: StanceDef = {
+    targets: {
+      hipX,
+      hipY: -hipHeight,
+      torsoLean: idle.torsoLean,
+      head: idle.head,
+      footFrontX,
+      footFrontPitch: Math.min(0, idle.kneeFront + idle.footFront),
+      footBackX,
+      footBackPitch: Math.min(0, idle.kneeBack + idle.footBack),
+      handFrontX: rig.handFront.x,
+      handFrontY: rig.handFront.y - rig.anchorY + armDrop,
+      handBackX: rig.handBack.x,
+      handBackY: rig.handBack.y - rig.anchorY + armDrop,
+    },
+    motion: DEFAULT_STANCE_MOTION,
+  };
+  DERIVED_STANCE_CACHE.set(styleId, derived);
+  return derived;
+}
+
+/** Living idle pose for a stance: targets are animated, then solved. */
+export function sampleStancePose(stance: StanceDef, time: number, phase = 0): JointPose {
+  return computeStancePose(animateStance(stance.targets, stance.motion, time, phase));
 }
 
 // ------------------------------------------------------- keyframe sampling
