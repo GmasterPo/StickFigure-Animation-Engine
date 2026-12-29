@@ -71,6 +71,7 @@ export type TrailKind =
   | 'uppercut-arc'
   | 'side-arc'
   | 'axe-arc'
+  | 'knee-arc'
   | 'slash-marks'
   | 'fist-afterimages'
   | 'shockwave'
@@ -127,6 +128,8 @@ export type StyleId =
   | 'taekwondo'
   | 'muaythai'
   | 'wingchun'
+  | 'karate'
+  | 'judo'
   | 'kickboxing'
   | 'lethwei'
   | 'jeetkunedo'
@@ -463,56 +466,212 @@ const TKD_TORNADO = makeStrike({
   recovery: { spin: 360 },
 });
 
+// ------------------------------------------------------------ Pose authoring helper
+// Strike keyframes specify feet, hands and hip height in ground space (ground
+// = y 0, forward = +X, negative y = up). Two-bone IK with the same forward
+// knee/elbow poles as the rig solves the limb angles, so authored keyframes
+// keep support feet planted and knees bending naturally forward.
+
+const POSE_DEG = Math.PI / 180;
+const RIG_THIGH = 22;
+const RIG_SHIN = 22;
+const RIG_HIP_HALF = 2.4;
+const RIG_FOOT = 9;
+const RIG_UPPER_ARM = 16;
+const RIG_FOREARM = 16;
+const RIG_TORSO = 32;
+const RIG_SHOULDER_T = 0.84;
+const RIG_SHOULDER_WIDTH = 4.4;
+const LEG_POLE = { x: 1, y: -0.2 };
+const ARM_POLE = { x: 0, y: 1 };
+
+type FootTarget = [x: number, y: number, pitch: number];
+type HandTarget = [x: number, y: number];
+
+function dirVec(deg: number): { x: number; y: number } {
+  const r = deg * POSE_DEG;
+  return { x: Math.sin(r), y: Math.cos(r) };
+}
+
+function addVec(a: { x: number; y: number }, b: { x: number; y: number }): { x: number; y: number } {
+  return { x: a.x + b.x, y: a.y + b.y };
+}
+
+function angleOfVec(v: { x: number; y: number }): number {
+  return Math.atan2(v.x, v.y) / POSE_DEG;
+}
+
+function solveBone(
+  root: { x: number; y: number },
+  target: { x: number; y: number },
+  upper: number,
+  lower: number,
+  pole: { x: number; y: number },
+): { mid: { x: number; y: number }; end: { x: number; y: number } } {
+  const dx = target.x - root.x;
+  const dy = target.y - root.y;
+  const raw = Math.hypot(dx, dy);
+  const minReach = Math.abs(upper - lower) + 0.5;
+  const maxReach = upper + lower - 0.05;
+  const dist = Math.min(maxReach, Math.max(minReach, raw));
+  const ux = raw > 1e-6 ? dx / raw : 0;
+  const uy = raw > 1e-6 ? dy / raw : 1;
+  const along = (upper * upper - lower * lower + dist * dist) / (2 * dist);
+  const height = Math.sqrt(Math.max(0, upper * upper - along * along));
+  let px = -uy;
+  let py = ux;
+  if (px * pole.x + py * pole.y < 0) {
+    px = -px;
+    py = -py;
+  }
+  return {
+    mid: { x: root.x + ux * along + px * height, y: root.y + uy * along + py * height },
+    end: { x: root.x + ux * dist, y: root.y + uy * dist },
+  };
+}
+
+/** A grounded foot target: the lowest point (toe for a raised heel) sits on y = 0. */
+function plantedFoot(x: number, pitch = 0): FootTarget {
+  return [x, RIG_FOOT * Math.sin(Math.min(0, pitch) * POSE_DEG), pitch];
+}
+
+interface KeyPoseInput {
+  hipX?: number;
+  torsoLean: number;
+  head?: number;
+  /** Actual height of the hip joint above the ground plane. */
+  hipHeight: number;
+  footFront: FootTarget;
+  footBack: FootTarget;
+  handFront?: HandTarget;
+  handBack?: HandTarget;
+  /** Explicit absolute arm angles (upper, lower) override hand IK for elbows/headbutts. */
+  armFront?: [number, number];
+  armBack?: [number, number];
+}
+
+function keyPose(k: KeyPoseInput): JointPose {
+  const hipX = k.hipX ?? 0;
+  const lean = k.torsoLean;
+  const torsoA = 180 - lean;
+  const torso = dirVec(torsoA);
+  const fwd = dirVec(90 - lean);
+  const shoulderCenter = {
+    x: torso.x * RIG_TORSO * RIG_SHOULDER_T,
+    y: torso.y * RIG_TORSO * RIG_SHOULDER_T,
+  };
+  const shoulderFront = addVec(shoulderCenter, { x: fwd.x * RIG_SHOULDER_WIDTH, y: fwd.y * RIG_SHOULDER_WIDTH });
+  const shoulderBack = addVec(shoulderCenter, { x: -fwd.x * RIG_SHOULDER_WIDTH, y: -fwd.y * RIG_SHOULDER_WIDTH });
+
+  const solveLeg = (jointX: number, target: FootTarget) => {
+    const root = { x: jointX, y: 0 };
+    const localTarget = { x: target[0] - hipX, y: k.hipHeight + target[1] };
+    const ik = solveBone(root, localTarget, RIG_THIGH, RIG_SHIN, LEG_POLE);
+    const leg = angleOfVec({ x: ik.mid.x - root.x, y: ik.mid.y - root.y });
+    const knee = angleOfVec({ x: ik.end.x - ik.mid.x, y: ik.end.y - ik.mid.y });
+    const ankleLocalY = ik.end.y;
+    const toeLocalY = ankleLocalY - RIG_FOOT * Math.sin(target[2] * POSE_DEG);
+    return { leg, knee, foot: target[2] - knee, lowest: Math.max(ankleLocalY, toeLocalY) };
+  };
+
+  const solveArm = (
+    shoulder: { x: number; y: number },
+    target: HandTarget | undefined,
+    fallback: [number, number] | undefined,
+  ): [number, number] => {
+    if (target) {
+      const localTarget = { x: target[0] - hipX, y: k.hipHeight + target[1] };
+      const ik = solveBone(shoulder, localTarget, RIG_UPPER_ARM, RIG_FOREARM, ARM_POLE);
+      return [
+        angleOfVec({ x: ik.mid.x - shoulder.x, y: ik.mid.y - shoulder.y }),
+        angleOfVec({ x: ik.end.x - ik.mid.x, y: ik.end.y - ik.mid.y }),
+      ];
+    }
+    return fallback ?? [45, 150];
+  };
+
+  const [armFront, elbowFront] = solveArm(shoulderFront, k.handFront, k.armFront);
+  const [armBack, elbowBack] = solveArm(shoulderBack, k.handBack, k.armBack);
+  const fl = solveLeg(RIG_HIP_HALF, k.footFront);
+  const bl = solveLeg(-RIG_HIP_HALF, k.footBack);
+  // Place the hip at `hipHeight` above the ground while keeping every foot at
+  // its authored ground-space height (airborne poses simply use negative y).
+  const anchorRaw = Math.max(fl.lowest, bl.lowest);
+  const hipY = anchorRaw - k.hipHeight;
+
+  return pose({
+    hipX,
+    hipY,
+    spin: 0,
+    torsoLean: lean,
+    head: k.head ?? 0,
+    armFront,
+    elbowFront,
+    armBack,
+    elbowBack,
+    legFront: fl.leg,
+    kneeFront: fl.knee,
+    footFront: fl.foot,
+    legBack: bl.leg,
+    kneeBack: bl.knee,
+    footBack: bl.foot,
+  });
+}
+
 // --------------------------------------------------------------- Muay Thai
 
-const MT_IDLE = pose({
-  torsoLean: 10,
-  armFront: 65,
-  elbowFront: 155,
-  armBack: 55,
-  elbowBack: 160,
-  legFront: 20,
-  kneeFront: 15,
-  legBack: -20,
-  kneeBack: 15,
-});
-const MT_WINDUP = pose({
-  torsoLean: -10,
-  armFront: 50,
-  elbowFront: 140,
-  armBack: 135,
-  elbowBack: 170,
-  legFront: 20,
-  kneeFront: 15,
-  legBack: -20,
-  kneeBack: 15,
-});
-const MT_IMPACT = pose({
-  torsoLean: 30,
-  armFront: 50,
-  elbowFront: 140,
-  armBack: 105,
-  elbowBack: 165,
-  legFront: 95,
-  kneeFront: 20,
-  legBack: -10,
-  kneeBack: 10,
-});
+const MT_IDLE = keyPose({ hipX: 0, hipHeight: 41.6, torsoLean: 3, head: 1, footFront: plantedFoot(9.4, -15), footBack: plantedFoot(-9.2, -17), handFront: [17, -76.5], handBack: [10.5, -78] });
 const MT_TRAIL = { trailColor: '#EF476F', trailKind: 'slash-marks' as const };
-
-const MT_ELBOW_KNEE = makeStrike({
-  id: 'elbow-knee',
-  name: 'Elbow & Knee',
-  windupMs: 100,
-  impactMs: 100,
-  recoveryMs: 150,
-  heavy: true,
-  damageMult: 1.2,
-  ...MT_TRAIL,
-  windup: MT_WINDUP,
-  impact: MT_IMPACT,
+const MT_TEEP = makeStrike({
+  id: 'mt-teep',
+  name: 'Teep (Push Kick)',
+  windupMs: 95,
+  impactMs: 90,
+  recoveryMs: 155,
+  damageMult: 1,
+  trailColor: '#EF476F',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -0.5, hipHeight: 40.8, torsoLean: -4, head: 0, footFront: [13.5, -26, -25], footBack: plantedFoot(-9.2, -17), handFront: [16, -77], handBack: [10, -78] }),
+  impact: keyPose({ hipX: 2.2, hipHeight: 40.5, torsoLean: -8, head: 0, footFront: [41.5, -27, -55], footBack: plantedFoot(-9.2, -17), handFront: [12, -72], handBack: [9, -79] }),
 });
-
+const MT_SWITCH_ROUNDHOUSE = makeStrike({
+  id: 'mt-switch-roundhouse',
+  name: 'Switch Roundhouse',
+  windupMs: 110,
+  impactMs: 100,
+  recoveryMs: 175,
+  heavy: true,
+  damageMult: 1.35,
+  trailColor: '#EF476F',
+  trailKind: 'crescent-arc',
+  windup: keyPose({ hipX: -1.5, hipHeight: 40.2, torsoLean: -12, head: 0, footFront: plantedFoot(9.4, -12), footBack: [6, -28, -20], handFront: [17, -72], handBack: [8, -76] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 40.6, torsoLean: -22, head: -2, footFront: plantedFoot(9.4, -11), footBack: [36, -53, -78], handFront: [6, -48], handBack: [11, -72] }),
+});
+const MT_ELBOW_SLASH = makeStrike({
+  id: 'mt-elbow-slash',
+  name: 'Diagonal Elbow Slash',
+  windupMs: 90,
+  impactMs: 85,
+  recoveryMs: 155,
+  heavy: true,
+  damageMult: 1.3,
+  ...MT_TRAIL,
+  windup: keyPose({ hipX: 0.8, hipHeight: 39.8, torsoLean: 10, head: 2, footFront: plantedFoot(12, -8), footBack: plantedFoot(-6.8, -18), armFront: [140, -30], armBack: [45, 150] }),
+  impact: keyPose({ hipX: 2.4, hipHeight: 39.2, torsoLean: 24, head: -2, footFront: plantedFoot(14, -6), footBack: plantedFoot(-5.4, -20), armFront: [110, 45], armBack: [55, 150] }),
+});
+const MT_CLINCH_KNEE = makeStrike({
+  id: 'mt-clinch-knee',
+  name: 'Clinch Knee Strike',
+  windupMs: 95,
+  impactMs: 100,
+  recoveryMs: 165,
+  heavy: true,
+  damageMult: 1.4,
+  trailColor: '#EF476F',
+  trailKind: 'knee-arc',
+  windup: keyPose({ hipX: 0.8, hipHeight: 40.6, torsoLean: 8, head: 1, footFront: plantedFoot(10.5, -12), footBack: plantedFoot(-7.8, -18), handFront: [35, -71], handBack: [28, -67] }),
+  impact: keyPose({ hipX: 1.6, hipHeight: 40.4, torsoLean: 16, head: 0, footFront: plantedFoot(10.5, -10), footBack: [20, -24, 20], handFront: [30, -60], handBack: [24, -58] }),
+});
 const MT_FLYING_KNEE = makeStrike({
   id: 'flying-knee',
   name: 'Flying Knee',
@@ -522,82 +681,16 @@ const MT_FLYING_KNEE = makeStrike({
   heavy: true,
   damageMult: 3,
   special: 'flying-knee',
-  ...MT_TRAIL,
-  windup: {
-    torsoLean: 15,
-    armFront: 45,
-    elbowFront: 130,
-    armBack: 40,
-    elbowBack: 140,
-    legFront: 70,
-    kneeFront: 60,
-    legBack: -5,
-    kneeBack: 10,
-    hipY: -2,
-  },
-  impact: {
-    torsoLean: 18,
-    armFront: 20,
-    elbowFront: 80,
-    armBack: 15,
-    elbowBack: 70,
-    legFront: 95,
-    kneeFront: 20,
-    legBack: -20,
-    kneeBack: 30,
-    hipY: -7,
-  },
+  trailColor: '#EF476F',
+  trailKind: 'knee-arc',
+  windup: keyPose({ hipX: -0.5, hipHeight: 39.2, torsoLean: 10, head: 2, footFront: plantedFoot(9.4, -15), footBack: plantedFoot(-9.2, -17), handFront: [16, -72], handBack: [10, -74] }),
+  impact: keyPose({ hipX: 1.5, hipHeight: 42, torsoLean: 8, head: 0, footFront: [-3, -14, -20], footBack: [18, -26, 10], handFront: [15, -73], handBack: [9, -75] }),
 });
 
 // ---------------------------------------------------------------- Wing Chun
 
-const WC_IDLE = pose({
-  torsoLean: 0,
-  armFront: 75,
-  elbowFront: 115,
-  armBack: 45,
-  elbowBack: 135,
-  legFront: 15,
-  kneeFront: 20,
-  legBack: -15,
-  kneeBack: 20,
-});
-const WC_WINDUP = pose({
-  torsoLean: 4,
-  armFront: 80,
-  elbowFront: 110,
-  armBack: 65,
-  elbowBack: 120,
-  legFront: 15,
-  kneeFront: 20,
-  legBack: -15,
-  kneeBack: 20,
-});
-const WC_IMPACT_A = pose({
-  torsoLean: 8,
-  armFront: 90,
-  elbowFront: 92,
-  armBack: 65,
-  elbowBack: 120,
-  legFront: 18,
-  kneeFront: 18,
-  legBack: -15,
-  kneeBack: 20,
-});
-const WC_IMPACT_B = pose({
-  torsoLean: 8,
-  armFront: 75,
-  elbowFront: 115,
-  armBack: 88,
-  elbowBack: 95,
-  legFront: 18,
-  kneeFront: 18,
-  legBack: -15,
-  kneeBack: 20,
-});
+const WC_IDLE = keyPose({ hipX: 0, hipHeight: 37.4, torsoLean: 0, head: 0, footFront: plantedFoot(6.8, 0), footBack: plantedFoot(-6.2, -3), handFront: [23, -65], handBack: [8.5, -68.5] });
 const WC_TRAIL = { trailColor: '#118AB2', trailKind: 'fist-afterimages' as const };
-
-/** Spec IMPACT lists alternating vertical fists 90/92 and 88/95: two alternating punches. */
 const WC_CHAIN_A = makeStrike({
   id: 'chain-punch-a',
   name: 'Chain Punch',
@@ -606,8 +699,8 @@ const WC_CHAIN_A = makeStrike({
   recoveryMs: 80,
   damageMult: 1,
   ...WC_TRAIL,
-  windup: WC_WINDUP,
-  impact: WC_IMPACT_A,
+  windup: keyPose({ hipX: -0.2, hipHeight: 37.4, torsoLean: 1, head: 0, footFront: plantedFoot(6.8, 0), footBack: plantedFoot(-6.2, -3), handFront: [17, -66], handBack: [10, -68] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 37.4, torsoLean: 3, head: 0, footFront: plantedFoot(7.4, 0), footBack: plantedFoot(-6.2, -3), handFront: [36, -66], handBack: [9, -68.5] }),
 });
 const WC_CHAIN_B = makeStrike({
   id: 'chain-punch-b',
@@ -617,8 +710,31 @@ const WC_CHAIN_B = makeStrike({
   recoveryMs: 80,
   damageMult: 1,
   ...WC_TRAIL,
-  windup: { ...WC_WINDUP, armBack: 70, elbowBack: 110 },
-  impact: WC_IMPACT_B,
+  windup: keyPose({ hipX: 0.2, hipHeight: 37.4, torsoLean: 1, head: 0, footFront: plantedFoot(7.4, 0), footBack: plantedFoot(-6.2, -3), handFront: [12, -66], handBack: [10, -68] }),
+  impact: keyPose({ hipX: 1.5, hipHeight: 37.4, torsoLean: 4, head: 0, footFront: plantedFoot(8, 0), footBack: plantedFoot(-5.8, -4), handFront: [12, -66], handBack: [30.5, -67] }),
+});
+const WC_PAK_SAO_PALM = makeStrike({
+  id: 'wc-pak-sao-palm',
+  name: 'Pak Sao + Palm Strike',
+  windupMs: 55,
+  impactMs: 75,
+  recoveryMs: 110,
+  damageMult: 1.25,
+  ...WC_TRAIL,
+  windup: keyPose({ hipX: 0, hipHeight: 37.4, torsoLean: 2, head: 0, footFront: plantedFoot(6.8, 0), footBack: plantedFoot(-6.2, -3), handFront: [24, -66], handBack: [8, -60] }),
+  impact: keyPose({ hipX: 1.4, hipHeight: 37.2, torsoLean: 8, head: 0, footFront: plantedFoot(8.4, 0), footBack: plantedFoot(-5.8, -4), handFront: [29, -60], handBack: [31.5, -68] }),
+});
+const WC_LOW_SIDE_KICK = makeStrike({
+  id: 'wc-low-side-kick',
+  name: 'Low Side Kick',
+  windupMs: 80,
+  impactMs: 75,
+  recoveryMs: 140,
+  damageMult: 1.3,
+  trailColor: '#118AB2',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -0.6, hipHeight: 37.2, torsoLean: 0, head: 0, footFront: [7, -17, -10], footBack: plantedFoot(-6.8, -6), handFront: [22, -65], handBack: [9, -68.5] }),
+  impact: keyPose({ hipX: 0.4, hipHeight: 37.2, torsoLean: -2, head: 0, footFront: [33, -14, -78], footBack: plantedFoot(-6.8, -6), handFront: [20, -65], handBack: [8, -68.5] }),
 });
 const WC_COUNTER = makeStrike({
   id: 'counter-punch',
@@ -629,113 +745,81 @@ const WC_COUNTER = makeStrike({
   damageMult: 1.5,
   special: 'chain-punch',
   ...WC_TRAIL,
-  windup: WC_WINDUP,
-  impact: WC_IMPACT_A,
+  windup: keyPose({ hipX: -0.2, hipHeight: 37.4, torsoLean: 1, head: 0, footFront: plantedFoot(6.8, 0), footBack: plantedFoot(-6.2, -3), handFront: [17, -66], handBack: [10, -68] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 37.4, torsoLean: 3, head: 0, footFront: plantedFoot(7.4, 0), footBack: plantedFoot(-6.2, -3), handFront: [36, -66], handBack: [9, -68.5] }),
 });
 
 // ------------------------------------------------------- Hybrid styles
 
-// Kickboxing (Boxing + Taekwondo): punch streaks and kick arcs.
-const KB_PUNCH = makeStrike({
+// Kickboxing (Boxing + Taekwondo): Dutch low kick, cross and high roundhouse.
+const KB_IDLE = keyPose({ hipX: -1, hipHeight: 39.7, torsoLean: 6, head: 1, footFront: plantedFoot(12.4, -5), footBack: plantedFoot(-11, -18), handFront: [20, -70.5], handBack: [6.8, -74] });
+const KB_LOW_KICK = makeStrike({
+  id: 'kb-low-kick',
+  name: 'Lead Low Kick',
+  windupMs: 80,
+  impactMs: 75,
+  recoveryMs: 140,
+  damageMult: 1,
+  trailColor: '#06D6A0',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -1.2, hipHeight: 39.2, torsoLean: 4, head: 1, footFront: [10, -16, -15], footBack: plantedFoot(-11, -12), handFront: [19, -71], handBack: [7, -74] }),
+  impact: keyPose({ hipX: 0.4, hipHeight: 39.2, torsoLean: 8, head: 0, footFront: [34, -11, -70], footBack: plantedFoot(-11, -12), handFront: [6, -58], handBack: [8, -72] }),
+});
+const KB_CROSS = makeStrike({
   id: 'kb-cross',
   name: 'Cross',
   windupMs: 60,
   impactMs: 90,
   recoveryMs: 120,
-  damageMult: 1,
+  damageMult: 1.15,
   trailColor: '#FFD166',
   trailKind: 'cross-streaks',
-  windup: CROSS_WINDUP,
-  impact: CROSS_IMPACT,
+  windup: keyPose({ hipX: -1.2, hipHeight: 39.4, torsoLean: 5, head: 1, footFront: plantedFoot(12.4, -5), footBack: plantedFoot(-11, -18), handFront: [18, -71], handBack: [5, -73] }),
+  impact: keyPose({ hipX: 3, hipHeight: 38.8, torsoLean: 22, head: -1, footFront: plantedFoot(12.4, -5), footBack: plantedFoot(-9.8, -22), handFront: [13, -68], handBack: [39, -67] }),
 });
-const KB_KICK = makeStrike({
+const KB_ROUNDHOUSE = makeStrike({
   id: 'kb-roundhouse',
-  name: 'Roundhouse',
-  windupMs: 120,
-  impactMs: 100,
-  recoveryMs: 160,
+  name: 'High Roundhouse',
+  windupMs: 105,
+  impactMs: 95,
+  recoveryMs: 165,
   heavy: true,
-  damageMult: 1.2,
+  damageMult: 1.35,
   trailColor: '#06D6A0',
   trailKind: 'crescent-arc',
-  windup: {
-    torsoLean: -8,
-    armFront: 25,
-    elbowFront: 125,
-    armBack: 20,
-    elbowBack: 130,
-    legFront: 100,
-    kneeFront: 35,
-    footFront: -70,
-    legBack: -10,
-    kneeBack: 12,
-  },
-  impact: {
-    torsoLean: -26,
-    armFront: -15,
-    elbowFront: 95,
-    armBack: -15,
-    elbowBack: 95,
-    legFront: 115,
-    kneeFront: 110,
-    footFront: -82,
-    legBack: -12,
-    kneeBack: 8,
-  },
+  windup: keyPose({ hipX: -1, hipHeight: 39.6, torsoLean: -8, head: 0, footFront: plantedFoot(12, -5), footBack: [10, -24, -15], handFront: [18, -70], handBack: [7, -73] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 39.8, torsoLean: -24, head: -3, footFront: plantedFoot(12, -5), footBack: [35, -62, -80], handFront: [4, -50], handBack: [12, -72] }),
 });
 
-// Lethwei (Boxing + Muay Thai): elbow slashes and gold headbutt shockwaves.
+// Lethwei (Boxing + Muay Thai): bare-knuckle elbow, headbutt and overhand.
+const LW_IDLE = keyPose({ hipX: -0.3, hipHeight: 39, torsoLean: 9, head: 4, footFront: plantedFoot(9.8, -8), footBack: plantedFoot(-8.4, -17), handFront: [18, -72], handBack: [9, -74.5] });
 const LW_ELBOW = makeStrike({
   id: 'lw-elbow',
   name: 'Elbow Slash',
-  windupMs: 100,
-  impactMs: 90,
+  windupMs: 90,
+  impactMs: 85,
   recoveryMs: 140,
   heavy: true,
   damageMult: 1.1,
   trailColor: '#EF476F',
   trailKind: 'slash-marks',
-  windup: MT_WINDUP,
-  impact: MT_IMPACT,
+  windup: keyPose({ hipX: 0, hipHeight: 39.2, torsoLean: 6, head: 2, footFront: plantedFoot(9.8, -8), footBack: plantedFoot(-8.4, -17), armFront: [140, -35], armBack: [45, 150] }),
+  impact: keyPose({ hipX: 2.2, hipHeight: 38.6, torsoLean: 26, head: -2, footFront: plantedFoot(12, -6), footBack: plantedFoot(-7, -20), armFront: [105, 40], armBack: [55, 150] }),
 });
-const LW_BUTT_POSES = {
-  windup: pose({
-    torsoLean: 4,
-    head: 12,
-    armFront: 60,
-    elbowFront: 150,
-    armBack: 45,
-    elbowBack: 150,
-    legFront: 22,
-    kneeFront: 16,
-    legBack: -22,
-    kneeBack: 16,
-  }),
-  impact: pose({
-    torsoLean: 32,
-    head: -52,
-    armFront: 40,
-    elbowFront: 150,
-    armBack: 30,
-    elbowBack: 150,
-    legFront: 30,
-    kneeFront: 14,
-    legBack: -28,
-    kneeBack: 24,
-  }),
-};
+const LW_HEADBUTT_WINDUP = keyPose({ hipX: -0.8, hipHeight: 39.2, torsoLean: 2, head: 12, footFront: plantedFoot(9.8, -8), footBack: plantedFoot(-8.4, -17), handFront: [17, -72], handBack: [9, -74] });
+const LW_HEADBUTT_IMPACT = keyPose({ hipX: 2.6, hipHeight: 38.8, torsoLean: 30, head: -42, footFront: plantedFoot(12.2, -6), footBack: plantedFoot(-7.2, -20), handFront: [14, -66], handBack: [7, -68] });
 const LW_HEADBUTT = makeStrike({
   id: 'lw-headbutt',
   name: 'Headbutt',
-  windupMs: 110,
-  impactMs: 100,
+  windupMs: 100,
+  impactMs: 95,
   recoveryMs: 150,
   heavy: true,
-  damageMult: 1.15,
+  damageMult: 1.2,
   trailColor: '#FFD166',
   trailKind: 'shockwave',
-  windup: LW_BUTT_POSES.windup,
-  impact: LW_BUTT_POSES.impact,
+  windup: LW_HEADBUTT_WINDUP,
+  impact: LW_HEADBUTT_IMPACT,
 });
 const LW_HEADBUTT_STUN = makeStrike({
   id: 'lw-headbutt-stun',
@@ -748,11 +832,25 @@ const LW_HEADBUTT_STUN = makeStrike({
   special: 'headbutt-stun',
   trailColor: '#FFD166',
   trailKind: 'shockwave',
-  windup: LW_BUTT_POSES.windup,
-  impact: LW_BUTT_POSES.impact,
+  windup: LW_HEADBUTT_WINDUP,
+  impact: LW_HEADBUTT_IMPACT,
+});
+const LW_OVERHAND = makeStrike({
+  id: 'lw-overhand',
+  name: 'Bare-Knuckle Overhand',
+  windupMs: 85,
+  impactMs: 90,
+  recoveryMs: 140,
+  heavy: true,
+  damageMult: 1.25,
+  trailColor: '#FFD166',
+  trailKind: 'cross-streaks',
+  windup: keyPose({ hipX: -0.6, hipHeight: 39.2, torsoLean: 6, head: 2, footFront: plantedFoot(9.8, -8), footBack: plantedFoot(-8.4, -17), handFront: [16, -70], handBack: [-2, -82] }),
+  impact: keyPose({ hipX: 2.6, hipHeight: 38.4, torsoLean: 24, head: -2, footFront: plantedFoot(12, -6), footBack: plantedFoot(-7.4, -20), handFront: [12, -66], handBack: [40, -68] }),
 });
 
-// Jeet Kune Do (Wing Chun + Taekwondo): blue fist afterimages and teal kick arcs.
+// Jeet Kune Do (Wing Chun + Taekwondo): lead intercept, rear straight, oblique kick.
+const JKD_IDLE = keyPose({ hipX: 0.4, hipHeight: 40.1, torsoLean: 4, head: 1, footFront: plantedFoot(10.6, -5), footBack: plantedFoot(-8.2, -13), handFront: [23.5, -66], handBack: [7, -70.5] });
 const JKD_JAB = makeStrike({
   id: 'jkd-jab',
   name: 'Intercepting Fist',
@@ -762,88 +860,39 @@ const JKD_JAB = makeStrike({
   damageMult: 1,
   trailColor: '#118AB2',
   trailKind: 'fist-afterimages',
-  windup: WC_WINDUP,
-  impact: WC_IMPACT_A,
+  windup: keyPose({ hipX: 0, hipHeight: 40.1, torsoLean: 3, head: 1, footFront: plantedFoot(10.6, -5), footBack: plantedFoot(-8.2, -13), handFront: [20, -67], handBack: [8, -70] }),
+  impact: keyPose({ hipX: 1.2, hipHeight: 40, torsoLean: 6, head: 0, footFront: plantedFoot(11.4, -5), footBack: plantedFoot(-7.6, -13), handFront: [40, -68], handBack: [8, -70] }),
+});
+const JKD_CROSS = makeStrike({
+  id: 'jkd-cross',
+  name: 'Rear Straight',
+  windupMs: 55,
+  impactMs: 75,
+  recoveryMs: 105,
+  damageMult: 1.15,
+  trailColor: '#118AB2',
+  trailKind: 'cross-streaks',
+  windup: keyPose({ hipX: -0.6, hipHeight: 40.1, torsoLean: 3, head: 1, footFront: plantedFoot(10.6, -5), footBack: plantedFoot(-8.2, -13), handFront: [21, -67], handBack: [9, -69] }),
+  impact: keyPose({ hipX: 2.6, hipHeight: 39.5, torsoLean: 20, head: -1, footFront: plantedFoot(11.8, -5), footBack: plantedFoot(-7, -17), handFront: [11, -66], handBack: [39, -67] }),
 });
 const JKD_KICK = makeStrike({
   id: 'jkd-intercept-kick',
   name: 'Intercept Kick',
-  windupMs: 120,
-  impactMs: 100,
-  recoveryMs: 160,
+  windupMs: 95,
+  impactMs: 85,
+  recoveryMs: 155,
   heavy: true,
-  damageMult: 1.25,
+  damageMult: 1.3,
   trailColor: '#06D6A0',
-  trailKind: 'crescent-arc',
-  windup: {
-    torsoLean: -10,
-    armFront: 20,
-    elbowFront: 120,
-    armBack: 15,
-    elbowBack: 125,
-    legFront: 105,
-    kneeFront: 30,
-    footFront: -75,
-    legBack: -8,
-    kneeBack: 10,
-  },
-  impact: {
-    torsoLean: -30,
-    armFront: -15,
-    elbowFront: 90,
-    armBack: -15,
-    elbowBack: 90,
-    legFront: 122,
-    kneeFront: 122,
-    footFront: -85,
-    legBack: -10,
-    kneeBack: 6,
-  },
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -0.8, hipHeight: 40, torsoLean: -4, head: 0, footFront: [8, -24, -5], footBack: plantedFoot(-8.2, -13), handFront: [18, -69], handBack: [8, -70] }),
+  impact: keyPose({ hipX: 0.6, hipHeight: 40, torsoLean: -22, head: -2, footFront: [43, -48, -78], footBack: plantedFoot(-8.2, -14), handFront: [8, -58], handBack: [8, -71] }),
 });
-
-// ------------------------------------------------------------------ Styles
 
 // ------------------------------------------------------- Exotic styles
-// Premium styles behind the paywall in src/data/monetization.ts.
 
-// Dambe (Nigerian Rope-Fist): glowing rope-wrapped rear fist, lead arm as a shield.
-const DAMBE_IDLE = pose({
-  torsoLean: 6,
-  head: -4,
-  armFront: 88,
-  elbowFront: 92,
-  armBack: -55,
-  elbowBack: 20,
-  legFront: 28,
-  kneeFront: 12,
-  legBack: -26,
-  kneeBack: 22,
-});
-const DAMBE_WINDUP = pose({
-  torsoLean: 2,
-  head: -5,
-  armFront: 84,
-  elbowFront: 90,
-  armBack: -100,
-  elbowBack: -35,
-  legFront: 24,
-  kneeFront: 14,
-  legBack: -30,
-  kneeBack: 26,
-});
-const DAMBE_IMPACT = pose({
-  torsoLean: 28,
-  head: -2,
-  hipX: 6,
-  armFront: 55,
-  elbowFront: 115,
-  armBack: 96,
-  elbowBack: 92,
-  legFront: 38,
-  kneeFront: 8,
-  legBack: -34,
-  kneeBack: 28,
-});
+// Dambe (Nigerian Rope-Fist): shield lead arm, rope-wrapped rear fist.
+const DAMBE_IDLE = keyPose({ hipX: 0.5, hipHeight: 40.2, torsoLean: 7, head: -3, footFront: plantedFoot(11, -4), footBack: plantedFoot(-10.2, -16), handFront: [25, -63], handBack: [-7.5, -51.5] });
 const DAMBE_TRAIL = { trailColor: '#F77F00', trailKind: 'rope-fist' as const };
 const DAMBE_ROPE_FIST = makeStrike({
   id: 'dambe-rope-fist',
@@ -854,8 +903,8 @@ const DAMBE_ROPE_FIST = makeStrike({
   heavy: true,
   damageMult: 1,
   ...DAMBE_TRAIL,
-  windup: DAMBE_WINDUP,
-  impact: DAMBE_IMPACT,
+  windup: keyPose({ hipX: -0.4, hipHeight: 40.2, torsoLean: 0, head: -4, footFront: plantedFoot(11, -4), footBack: plantedFoot(-10.2, -16), handFront: [24, -64], handBack: [-3, -82] }),
+  impact: keyPose({ hipX: 4, hipHeight: 39.4, torsoLean: 30, head: -1, footFront: plantedFoot(13, -4), footBack: plantedFoot(-8.8, -22), handFront: [18, -61], handBack: [42, -55] }),
 });
 const DAMBE_ROPE_HOOK = makeStrike({
   id: 'dambe-rope-hook',
@@ -866,74 +915,36 @@ const DAMBE_ROPE_HOOK = makeStrike({
   heavy: true,
   damageMult: 1,
   ...DAMBE_TRAIL,
-  windup: DAMBE_WINDUP,
-  impact: { ...DAMBE_IMPACT, armBack: 72, elbowBack: 128, torsoLean: 24 },
+  windup: keyPose({ hipX: -0.5, hipHeight: 40.2, torsoLean: 2, head: -4, footFront: plantedFoot(11, -4), footBack: plantedFoot(-10.2, -16), handFront: [23, -63], handBack: [-8, -56] }),
+  impact: keyPose({ hipX: 3.2, hipHeight: 39.8, torsoLean: 22, head: -2, footFront: plantedFoot(12.6, -4), footBack: plantedFoot(-9.2, -20), handFront: [17, -62], handBack: [39, -66] }),
+});
+const DAMBE_ROPE_RISING = makeStrike({
+  id: 'dambe-rope-rising',
+  name: 'Rope-Fist Rising',
+  windupMs: 160,
+  impactMs: 110,
+  recoveryMs: 330,
+  heavy: true,
+  damageMult: 1.1,
+  ...DAMBE_TRAIL,
+  windup: keyPose({ hipX: -0.8, hipHeight: 37.8, torsoLean: 18, head: -2, footFront: plantedFoot(10.4, -4), footBack: plantedFoot(-10.2, -16), handFront: [21, -60], handBack: [-4, -42] }),
+  impact: keyPose({ hipX: 2.8, hipHeight: 40, torsoLean: 8, head: -3, footFront: plantedFoot(12.4, -4), footBack: plantedFoot(-9, -20), handFront: [17, -62], handBack: [33, -73] }),
 });
 
-// Kalaripayattu (Indian Vital-Point Art): high-flying mid-air split kicks.
-const KALARI_IDLE = pose({
-  torsoLean: 0,
-  armFront: 62,
-  elbowFront: 140,
-  armBack: 42,
-  elbowBack: 152,
-  legFront: 22,
-  kneeFront: 14,
-  legBack: -22,
-  kneeBack: 16,
-});
-const KALARI_WINDUP = pose({
-  torsoLean: -8,
-  hipY: -4,
-  armFront: 20,
-  elbowFront: 110,
-  armBack: 10,
-  elbowBack: 110,
-  legFront: 70,
-  kneeFront: 110,
-  footFront: -40,
-  legBack: -30,
-  kneeBack: 30,
-});
-const KALARI_SPLIT_IMPACT = pose({
-  torsoLean: -28,
-  hipY: -14,
-  armFront: -30,
-  elbowFront: 70,
-  armBack: -45,
-  elbowBack: 60,
-  legFront: 118,
-  kneeFront: 122,
-  footFront: -85,
-  legBack: -112,
-  kneeBack: -116,
-  footBack: 80,
-});
-const KALARI_HEEL_IMPACT = pose({
-  torsoLean: 20,
-  hipY: -8,
-  armFront: 96,
-  elbowFront: 96,
-  armBack: 15,
-  elbowBack: 130,
-  legFront: 88,
-  kneeFront: 96,
-  footFront: -60,
-  legBack: -40,
-  kneeBack: 40,
-});
+// Kalaripayattu (Indian Vital-Point Art): low snap kick, nerve palm, air split kick.
+const KALARI_IDLE = keyPose({ hipX: 0, hipHeight: 36.6, torsoLean: 2, head: 0, footFront: plantedFoot(13.2, -7), footBack: plantedFoot(-12.2, -13), handFront: [19, -65], handBack: [5.5, -69] });
 const KALARI_TRAIL = { trailColor: '#00F5D4', trailKind: 'nerve-sparks' as const };
-const KALARI_SPLIT_KICK = makeStrike({
-  id: 'kalari-split-kick',
-  name: 'Air Split Kick',
-  windupMs: 140,
-  impactMs: 120,
-  recoveryMs: 220,
-  heavy: true,
-  damageMult: 1,
-  ...KALARI_TRAIL,
-  windup: KALARI_WINDUP,
-  impact: KALARI_SPLIT_IMPACT,
+const KALARI_LOW_KICK = makeStrike({
+  id: 'kalari-low-kick',
+  name: 'Low Front Snap Kick',
+  windupMs: 85,
+  impactMs: 75,
+  recoveryMs: 140,
+  damageMult: 1.05,
+  trailColor: '#00F5D4',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -0.8, hipHeight: 36.6, torsoLean: 0, head: 0, footFront: [10, -20, -10], footBack: plantedFoot(-12.2, -13), handFront: [19, -65], handBack: [6, -69] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 36.6, torsoLean: -8, head: 0, footFront: [36, -17, -70], footBack: plantedFoot(-12.2, -14), handFront: [13, -64], handBack: [6, -68] }),
 });
 const KALARI_NERVE_PALM = makeStrike({
   id: 'kalari-nerve-palm',
@@ -941,343 +952,146 @@ const KALARI_NERVE_PALM = makeStrike({
   windupMs: 90,
   impactMs: 90,
   recoveryMs: 160,
-  damageMult: 1,
+  damageMult: 1.15,
   ...KALARI_TRAIL,
-  windup: { ...KALARI_WINDUP, hipY: -2, legFront: 40, kneeFront: 70, legBack: -22, kneeBack: 24 },
-  impact: KALARI_HEEL_IMPACT,
+  windup: keyPose({ hipX: -0.6, hipHeight: 36, torsoLean: 4, head: 1, footFront: plantedFoot(13.2, -7), footBack: plantedFoot(-12.2, -13), handFront: [20, -64], handBack: [6, -60] }),
+  impact: keyPose({ hipX: 2.2, hipHeight: 35.8, torsoLean: 14, head: -2, footFront: plantedFoot(14, -6), footBack: plantedFoot(-11, -18), handFront: [12, -64], handBack: [35, -70] }),
+});
+const KALARI_SPLIT_KICK = makeStrike({
+  id: 'kalari-split-kick',
+  name: 'Air Split Kick',
+  windupMs: 130,
+  impactMs: 115,
+  recoveryMs: 210,
+  heavy: true,
+  damageMult: 1.45,
+  ...KALARI_TRAIL,
+  windup: keyPose({ hipX: -0.5, hipHeight: 34.5, torsoLean: 8, head: 2, footFront: plantedFoot(13.2, -7), footBack: plantedFoot(-12.2, -13), handFront: [17, -60], handBack: [5, -64] }),
+  impact: keyPose({ hipX: 0.5, hipHeight: 36, torsoLean: -20, head: -2, footFront: [35, -40, -82], footBack: [-32, -34, 82], handFront: [14, -64], handBack: [0, -60] }),
 });
 
-// Bajiquan (Eight Extremes Fist): deep horse stance, shoulder checks, seismic stomp.
-const BAJI_IDLE = pose({
-  hipY: 6,
-  torsoLean: 4,
-  armFront: 50,
-  elbowFront: 130,
-  armBack: 30,
-  elbowBack: 140,
-  legFront: 52,
-  kneeFront: 6,
-  legBack: -52,
-  kneeBack: -6,
-});
-const BAJI_WINDUP = pose({
-  hipY: 8,
-  hipX: -4,
-  torsoLean: -4,
-  armFront: 40,
-  elbowFront: 150,
-  armBack: 25,
-  elbowBack: 150,
-  legFront: 50,
-  kneeFront: 10,
-  legBack: -55,
-  kneeBack: -8,
-});
-const BAJI_CHECK_IMPACT = pose({
-  hipY: 4,
-  hipX: 12,
-  torsoLean: 34,
-  head: -8,
-  armFront: 28,
-  elbowFront: 160,
-  armBack: 20,
-  elbowBack: 160,
-  legFront: 62,
-  kneeFront: 4,
-  legBack: -46,
-  kneeBack: -12,
-});
-const BAJI_FIST_IMPACT = pose({
-  hipY: 4,
-  hipX: 10,
-  torsoLean: 22,
-  armFront: 96,
-  elbowFront: 96,
-  armBack: 25,
-  elbowBack: 150,
-  legFront: 60,
-  kneeFront: 6,
-  legBack: -48,
-  kneeBack: -10,
-});
-const BAJI_STOMP_IMPACT = pose({
-  hipY: 12,
-  torsoLean: 10,
-  armFront: 20,
-  elbowFront: 60,
-  armBack: 20,
-  elbowBack: 60,
-  legFront: 70,
-  kneeFront: 10,
-  legBack: -70,
-  kneeBack: -10,
-});
+// Bajiquan (Eight Extremes Fist): wide horse stance, iron fist, shoulder check, stomp.
+const BAJI_IDLE = keyPose({ hipX: 0, hipHeight: 33.6, torsoLean: 4, head: 0, footFront: plantedFoot(16, 0), footBack: plantedFoot(-15.6, 0), handFront: [18, -61], handBack: [3.5, -54] });
 const BAJI_TRAIL = { trailColor: '#E63946', trailKind: 'seismic-rings' as const };
-const BAJI_SHOULDER_CHECK = makeStrike({
-  id: 'baji-shoulder-check',
-  name: 'Shoulder Check',
-  windupMs: 120,
-  impactMs: 110,
-  recoveryMs: 180,
-  heavy: true,
-  damageMult: 1.25,
-  ...BAJI_TRAIL,
-  windup: BAJI_WINDUP,
-  impact: BAJI_CHECK_IMPACT,
-});
 const BAJI_IRON_FIST = makeStrike({
   id: 'baji-iron-fist',
   name: 'Iron Fist',
-  windupMs: 100,
-  impactMs: 90,
-  recoveryMs: 160,
+  windupMs: 90,
+  impactMs: 85,
+  recoveryMs: 150,
   damageMult: 1,
   ...BAJI_TRAIL,
-  windup: BAJI_WINDUP,
-  impact: BAJI_FIST_IMPACT,
+  windup: keyPose({ hipX: -2, hipHeight: 33, torsoLean: 2, head: 0, footFront: plantedFoot(16, 0), footBack: plantedFoot(-15.6, 0), handFront: [8, -56], handBack: [2, -52] }),
+  impact: keyPose({ hipX: 4, hipHeight: 32.8, torsoLean: 14, head: 0, footFront: plantedFoot(16, 0), footBack: plantedFoot(-15.6, 0), handFront: [43.5, -63], handBack: [2.5, -51] }),
+});
+const BAJI_SHOULDER_CHECK = makeStrike({
+  id: 'baji-shoulder-check',
+  name: 'Shoulder Check',
+  windupMs: 100,
+  impactMs: 95,
+  recoveryMs: 165,
+  heavy: true,
+  damageMult: 1.25,
+  ...BAJI_TRAIL,
+  windup: keyPose({ hipX: -2.5, hipHeight: 32.4, torsoLean: 8, head: -2, footFront: plantedFoot(16, 0), footBack: plantedFoot(-15.6, 0), handFront: [13, -57], handBack: [4, -53] }),
+  impact: keyPose({ hipX: 7.5, hipHeight: 31.8, torsoLean: 34, head: -8, footFront: plantedFoot(17.5, 0), footBack: plantedFoot(-14, 0), handFront: [30, -46], handBack: [20, -50] }),
 });
 const BAJI_SEISMIC_STOMP = makeStrike({
   id: 'baji-seismic-stomp',
   name: 'Seismic Stomp',
-  windupMs: 140,
-  impactMs: 140,
-  recoveryMs: 180,
+  windupMs: 120,
+  impactMs: 130,
+  recoveryMs: 170,
   heavy: true,
-  damageMult: 1,
+  damageMult: 1.1,
   special: 'seismic-stomp',
   ...BAJI_TRAIL,
-  windup: { ...BAJI_WINDUP, hipY: 2, torsoLean: -6 },
-  impact: BAJI_STOMP_IMPACT,
+  windup: keyPose({ hipX: 0, hipHeight: 35, torsoLean: -4, head: 0, footFront: plantedFoot(16, 0), footBack: plantedFoot(-15.6, 0), handFront: [18, -78], handBack: [10, -80] }),
+  impact: keyPose({ hipX: 0, hipHeight: 30.6, torsoLean: 14, head: 4, footFront: plantedFoot(16.8, 0), footBack: plantedFoot(-16.4, 0), handFront: [24, -38], handBack: [17, -36] }),
 });
 
-// Savate (French Foot-Fighting): upright fencer lean, fast horizontal whip kicks.
-const SAVATE_IDLE = pose({
-  torsoLean: -2,
-  head: 4,
-  armFront: 25,
-  elbowFront: 72,
-  armBack: 58,
-  elbowBack: 118,
-  legFront: 30,
-  kneeFront: 22,
-  legBack: -24,
-  kneeBack: 10,
-});
-const SAVATE_WINDUP = pose({
-  torsoLean: -10,
-  armFront: 10,
-  elbowFront: 60,
-  armBack: 70,
-  elbowBack: 125,
-  legFront: 72,
-  kneeFront: 112,
-  footFront: -30,
-  legBack: -18,
-  kneeBack: 8,
-});
-const SAVATE_FOUETTE_IMPACT = pose({
-  torsoLean: -22,
-  head: 6,
-  armFront: -15,
-  elbowFront: 50,
-  armBack: -40,
-  elbowBack: 55,
-  legFront: 100,
-  kneeFront: 100,
-  footFront: -88,
-  legBack: -14,
-  kneeBack: 6,
-});
-const SAVATE_CHASSE_IMPACT = pose({
-  torsoLean: -26,
-  head: 8,
-  armFront: 5,
-  elbowFront: 55,
-  armBack: 45,
-  elbowBack: 110,
-  legFront: 92,
-  kneeFront: 92,
-  footFront: -90,
-  legBack: -12,
-  kneeBack: 5,
-});
+// Savate (French Foot-Fighting): low sweep, fouette whip, chasse thrust.
+const SAVATE_IDLE = keyPose({ hipX: -0.8, hipHeight: 41, torsoLean: -4, head: 4, footFront: plantedFoot(12, -8), footBack: plantedFoot(-11, -18), handFront: [20.5, -66], handBack: [7.5, -74] });
 const SAVATE_TRAIL = { trailColor: '#3A86FF', trailKind: 'whip-arc' as const };
+const SAVATE_COUP_BAS = makeStrike({
+  id: 'savate-coup-bas',
+  name: 'Coup de Pied Bas',
+  windupMs: 80,
+  impactMs: 75,
+  recoveryMs: 140,
+  damageMult: 1,
+  trailColor: '#3A86FF',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -1.4, hipHeight: 40.8, torsoLean: -2, head: 3, footFront: [9.5, -6, -10], footBack: plantedFoot(-11, -18), handFront: [20, -65], handBack: [8, -73] }),
+  impact: keyPose({ hipX: 0.4, hipHeight: 39.8, torsoLean: 8, head: 2, footFront: plantedFoot(26, -18), footBack: plantedFoot(-11, -18), handFront: [10, -58], handBack: [8, -72] }),
+});
 const SAVATE_FOUETTE = makeStrike({
   id: 'savate-fouette',
   name: 'Fouetté Whip Kick',
-  windupMs: 100,
-  impactMs: 80,
-  recoveryMs: 150,
-  damageMult: 1,
+  windupMs: 95,
+  impactMs: 85,
+  recoveryMs: 155,
+  damageMult: 1.25,
   ...SAVATE_TRAIL,
-  windup: SAVATE_WINDUP,
-  impact: SAVATE_FOUETTE_IMPACT,
+  windup: keyPose({ hipX: -0.5, hipHeight: 40.6, torsoLean: -10, head: 4, footFront: plantedFoot(12, -8), footBack: [7, -28, -15], handFront: [19, -64], handBack: [8, -73] }),
+  impact: keyPose({ hipX: 0.6, hipHeight: 40.8, torsoLean: -24, head: 6, footFront: plantedFoot(12, -8), footBack: [38, -55, -85], handFront: [4, -52], handBack: [10, -71] }),
 });
 const SAVATE_CHASSE = makeStrike({
   id: 'savate-chasse',
   name: 'Chassé Kick',
-  windupMs: 110,
-  impactMs: 100,
-  recoveryMs: 160,
+  windupMs: 95,
+  impactMs: 90,
+  recoveryMs: 155,
   heavy: true,
-  damageMult: 1.15,
-  ...SAVATE_TRAIL,
-  windup: SAVATE_WINDUP,
-  impact: SAVATE_CHASSE_IMPACT,
+  damageMult: 1.35,
+  trailColor: '#3A86FF',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -0.8, hipHeight: 40.6, torsoLean: -6, head: 4, footFront: [10, -26, -10], footBack: plantedFoot(-11, -18), handFront: [20, -65], handBack: [8, -73] }),
+  impact: keyPose({ hipX: 1.2, hipHeight: 40.6, torsoLean: -20, head: 3, footFront: [44, -42, -80], footBack: plantedFoot(-11, -18), handFront: [10, -64], handBack: [2, -54] }),
 });
 
-// Ditangquan (Ground-Tumbling Boxing): drops onto the hands, then dual scissor kicks.
-const DITANG_IDLE = pose({
-  hipY: 6,
-  torsoLean: 24,
-  armFront: 62,
-  elbowFront: 100,
-  armBack: 42,
-  elbowBack: 100,
-  legFront: 64,
-  kneeFront: 16,
-  legBack: -46,
-  kneeBack: 10,
-});
-const DITANG_DROP_WINDUP = pose({
-  hipY: 20,
-  torsoLean: 62,
-  head: 20,
-  armFront: 18,
-  elbowFront: 4,
-  armBack: 14,
-  elbowBack: 2,
-  legFront: 86,
-  kneeFront: 70,
-  legBack: -70,
-  kneeBack: -60,
-});
-const DITANG_DROP_IMPACT = pose({
-  hipY: 14,
-  torsoLean: 46,
-  head: 12,
-  armFront: 16,
-  elbowFront: 6,
-  armBack: 12,
-  elbowBack: 4,
-  legFront: 108,
-  kneeFront: 112,
-  footFront: -80,
-  legBack: -84,
-  kneeBack: -84,
-});
-const DITANG_SCISSOR_WINDUP = pose({
-  hipY: 18,
-  torsoLean: 58,
-  head: 16,
-  armFront: 16,
-  elbowFront: 5,
-  armBack: 12,
-  elbowBack: 3,
-  legFront: 70,
-  kneeFront: 88,
-  legBack: -58,
-  kneeBack: -80,
-});
-const DITANG_SCISSOR_IMPACT = pose({
-  hipY: -10,
-  torsoLean: -18,
-  head: -4,
-  armFront: -30,
-  elbowFront: 80,
-  armBack: -40,
-  elbowBack: 75,
-  legFront: 122,
-  kneeFront: 126,
-  footFront: -85,
-  legBack: -108,
-  kneeBack: -112,
-  footBack: 80,
-});
+// Ditangquan (Ground-Tumbling Boxing): hand-plant drop, rolling sweep, scissor kick.
+const DITANG_IDLE = keyPose({ hipX: -1, hipHeight: 31.2, torsoLean: 26, head: 4, footFront: plantedFoot(12.8, -4), footBack: plantedFoot(-11.2, -12), handFront: [18.5, -45.5], handBack: [8, -47] });
 const DITANG_TRAIL = { trailColor: '#8338EC', trailKind: 'scissor-arcs' as const };
 const DITANG_DROP = makeStrike({
   id: 'ditang-drop',
   name: 'Ground Drop',
-  windupMs: 110,
-  impactMs: 100,
-  recoveryMs: 170,
-  damageMult: 1,
-  ...DITANG_TRAIL,
-  windup: DITANG_DROP_WINDUP,
-  impact: DITANG_DROP_IMPACT,
+  windupMs: 95,
+  impactMs: 90,
+  recoveryMs: 150,
+  damageMult: 1.05,
+  trailColor: '#8338EC',
+  trailKind: 'seismic-rings',
+  windup: keyPose({ hipX: -1, hipHeight: 29.5, torsoLean: 46, head: 12, footFront: plantedFoot(12.8, -4), footBack: plantedFoot(-11.2, -12), handFront: [24, -26], handBack: [17, -24] }),
+  impact: keyPose({ hipX: 1.2, hipHeight: 28.5, torsoLean: 52, head: 14, footFront: [33, -8, -70], footBack: plantedFoot(-9.6, -10), handFront: [21, -26], handBack: [13, -24] }),
+});
+const DITANG_SWEEP = makeStrike({
+  id: 'ditang-rolling-sweep',
+  name: 'Tumbling Sweep',
+  windupMs: 95,
+  impactMs: 85,
+  recoveryMs: 155,
+  damageMult: 1.15,
+  trailColor: '#8338EC',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -1, hipHeight: 29.5, torsoLean: 46, head: 12, footFront: plantedFoot(12.8, -4), footBack: [-4, -8, -10], handFront: [21, -28], handBack: [14, -27] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 29.2, torsoLean: 40, head: 10, footFront: plantedFoot(12.8, -4), footBack: plantedFoot(28.5, -12), handFront: [20, -29], handBack: [12, -28] }),
 });
 const DITANG_SCISSOR = makeStrike({
   id: 'ditang-scissor',
   name: 'Dual Scissor Kick',
-  windupMs: 110,
-  impactMs: 130,
-  recoveryMs: 190,
+  windupMs: 100,
+  impactMs: 120,
+  recoveryMs: 175,
   heavy: true,
-  damageMult: 1.15,
+  damageMult: 1.4,
   ...DITANG_TRAIL,
-  windup: DITANG_SCISSOR_WINDUP,
-  impact: DITANG_SCISSOR_IMPACT,
+  windup: keyPose({ hipX: 0, hipHeight: 26.5, torsoLean: 50, head: 12, footFront: plantedFoot(12.8, -4), footBack: plantedFoot(-11.2, -12), handFront: [20, -24], handBack: [12, -23] }),
+  impact: keyPose({ hipX: 0.5, hipHeight: 26, torsoLean: -18, head: -4, footFront: [33, -26, -82], footBack: [-29, -22, 82], handFront: [12, -62], handBack: [-2, -64] }),
 });
 
-// Panantukan (Filipino Limb Destruction): rapid low-centerline hammer-fists and elbow chops.
-const PAN_IDLE = pose({
-  torsoLean: 14,
-  head: -4,
-  armFront: 58,
-  elbowFront: 120,
-  armBack: 50,
-  elbowBack: 118,
-  legFront: 22,
-  kneeFront: 18,
-  legBack: -20,
-  kneeBack: 18,
-});
-const PAN_HAMMER_WINDUP = pose({
-  torsoLean: 8,
-  armFront: 60,
-  elbowFront: 120,
-  armBack: 128,
-  elbowBack: 168,
-  legFront: 22,
-  kneeFront: 18,
-  legBack: -20,
-  kneeBack: 18,
-});
-const PAN_HAMMER_IMPACT = pose({
-  torsoLean: 24,
-  head: -6,
-  armFront: 62,
-  elbowFront: 118,
-  armBack: 48,
-  elbowBack: 12,
-  legFront: 28,
-  kneeFront: 12,
-  legBack: -26,
-  kneeBack: 22,
-});
-const PAN_ELBOW_WINDUP = pose({
-  torsoLean: 10,
-  armFront: 96,
-  elbowFront: 164,
-  armBack: 52,
-  elbowBack: 120,
-  legFront: 22,
-  kneeFront: 18,
-  legBack: -20,
-  kneeBack: 18,
-});
-const PAN_ELBOW_IMPACT = pose({
-  torsoLean: 26,
-  head: -8,
-  armFront: 82,
-  elbowFront: 24,
-  armBack: 44,
-  elbowBack: 118,
-  legFront: 30,
-  kneeFront: 10,
-  legBack: -26,
-  kneeBack: 22,
-});
+// Panantukan (Filipino Limb Destruction): hammer fist, elbow chop, low shin kick.
+const PAN_IDLE = keyPose({ hipX: -0.6, hipHeight: 38.2, torsoLean: 13, head: -3, footFront: plantedFoot(9.6, -4), footBack: plantedFoot(-8.4, -13), handFront: [19.5, -65.5], handBack: [8.5, -65] });
 const PAN_TRAIL = { trailColor: '#FFBE0B', trailKind: 'hammer-strikes' as const };
 const PAN_HAMMER_FIST = makeStrike({
   id: 'pan-hammer-fist',
@@ -1287,8 +1101,8 @@ const PAN_HAMMER_FIST = makeStrike({
   recoveryMs: 95,
   damageMult: 1,
   ...PAN_TRAIL,
-  windup: PAN_HAMMER_WINDUP,
-  impact: PAN_HAMMER_IMPACT,
+  windup: keyPose({ hipX: -0.8, hipHeight: 38, torsoLean: 8, head: -2, footFront: plantedFoot(9.6, -4), footBack: plantedFoot(-8.4, -13), handFront: [19, -64], handBack: [2, -80] }),
+  impact: keyPose({ hipX: 2, hipHeight: 37.6, torsoLean: 24, head: -5, footFront: plantedFoot(10.6, -4), footBack: plantedFoot(-7.4, -16), handFront: [16, -62], handBack: [38, -59] }),
 });
 const PAN_ELBOW_CHOP = makeStrike({
   id: 'pan-elbow-chop',
@@ -1298,8 +1112,115 @@ const PAN_ELBOW_CHOP = makeStrike({
   recoveryMs: 95,
   damageMult: 1,
   ...PAN_TRAIL,
-  windup: PAN_ELBOW_WINDUP,
-  impact: PAN_ELBOW_IMPACT,
+  windup: keyPose({ hipX: 0, hipHeight: 38, torsoLean: 6, head: -2, footFront: plantedFoot(9.6, -4), footBack: plantedFoot(-8.4, -13), armFront: [145, -40], armBack: [45, 145] }),
+  impact: keyPose({ hipX: 1.8, hipHeight: 37.2, torsoLean: 24, head: -6, footFront: plantedFoot(10.6, -4), footBack: plantedFoot(-7.6, -16), armFront: [105, 35], armBack: [55, 150] }),
+});
+const PAN_LOW_KICK = makeStrike({
+  id: 'pan-low-kick',
+  name: 'Low Shin Kick',
+  windupMs: 70,
+  impactMs: 70,
+  recoveryMs: 130,
+  damageMult: 1.15,
+  trailColor: '#FFBE0B',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -0.8, hipHeight: 38, torsoLean: 10, head: -2, footFront: [8, -14, -10], footBack: plantedFoot(-8.4, -13), handFront: [19, -65], handBack: [8, -65] }),
+  impact: keyPose({ hipX: 0.4, hipHeight: 37.8, torsoLean: 14, head: -2, footFront: [31, -11, -72], footBack: plantedFoot(-8.4, -13), handFront: [15, -64], handBack: [8, -65] }),
+});
+
+// --------------------------------------------------------------- Karate (Shotokan / Kyokushin Blitz)
+
+const KARATE_IDLE = keyPose({ hipX: 0, hipHeight: 35.8, torsoLean: 5, head: 0, footFront: plantedFoot(15.2, 0), footBack: plantedFoot(-13.4, 0), handFront: [24.5, -63.5], handBack: [8.2, -51.5] });
+const KARATE_OI_ZUKI = makeStrike({
+  id: 'karate-oi-zuki',
+  name: 'Lunging Jab (Oi-Zuki)',
+  windupMs: 70,
+  impactMs: 85,
+  recoveryMs: 125,
+  damageMult: 1,
+  trailColor: '#F97316',
+  trailKind: 'jab-streaks',
+  windup: keyPose({ hipX: -1.2, hipHeight: 35.8, torsoLean: 4, head: 0, footFront: plantedFoot(14.2, 0), footBack: plantedFoot(-13.8, 0), handFront: [11, -58], handBack: [6.5, -52] }),
+  impact: keyPose({ hipX: 3, hipHeight: 35.6, torsoLean: 8, head: 0, footFront: plantedFoot(17.5, 0), footBack: plantedFoot(-11, 0), handFront: [42, -65], handBack: [5, -51] }),
+});
+const KARATE_GYAKU_ZUKI = makeStrike({
+  id: 'karate-gyaku-zuki',
+  name: 'Reverse Punch (Gyaku-Zuki)',
+  windupMs: 80,
+  impactMs: 90,
+  recoveryMs: 140,
+  heavy: true,
+  damageMult: 1.35,
+  trailColor: '#F97316',
+  trailKind: 'cross-streaks',
+  windup: keyPose({ hipX: 0, hipHeight: 35.4, torsoLean: 4, head: 0, footFront: plantedFoot(14, 0), footBack: plantedFoot(-13, 0), handFront: [24, -64], handBack: [6, -52] }),
+  impact: keyPose({ hipX: 2.4, hipHeight: 34.6, torsoLean: 16, head: 0, footFront: plantedFoot(15.2, -2), footBack: plantedFoot(-12, -10), handFront: [7, -58], handBack: [37, -67] }),
+});
+const KARATE_LOW_KICK = makeStrike({
+  id: 'karate-low-kick',
+  name: 'Low Inside Leg Kick',
+  windupMs: 85,
+  impactMs: 75,
+  recoveryMs: 140,
+  damageMult: 1.15,
+  trailColor: '#F97316',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -0.5, hipHeight: 35.4, torsoLean: 4, head: 0, footFront: [11, -16, -15], footBack: plantedFoot(-13.4, 0), handFront: [22, -63], handBack: [7, -51] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 35.4, torsoLean: -6, head: 0, footFront: [33.5, -13, -65], footBack: plantedFoot(-13.4, 0), handFront: [10, -64], handBack: [6, -58] }),
+});
+const KARATE_MAE_GERI = makeStrike({
+  id: 'karate-mae-geri',
+  name: 'Rising Front Kick (Mae-Geri)',
+  windupMs: 100,
+  impactMs: 95,
+  recoveryMs: 165,
+  heavy: true,
+  damageMult: 1.5,
+  trailColor: '#F97316',
+  trailKind: 'knee-arc',
+  windup: keyPose({ hipX: 0, hipHeight: 36, torsoLean: -2, head: 0, footFront: plantedFoot(15.2, 0), footBack: [10, -24, -10], handFront: [20, -64], handBack: [8, -56] }),
+  impact: keyPose({ hipX: 1.2, hipHeight: 37, torsoLean: -8, head: 0, footFront: plantedFoot(15.2, 0), footBack: [35, -64, -35], handFront: [14, -66], handBack: [8, -58] }),
+});
+
+// --------------------------------------------------------------- Judo / Grappling
+
+const JUDO_IDLE = keyPose({ hipX: -2.2, hipHeight: 32.8, torsoLean: 16, head: 2, footFront: plantedFoot(11.6, 0), footBack: plantedFoot(-9.8, 0), handFront: [21.5, -57], handBack: [15, -61] });
+const JUDO_SNAP_DOWN = makeStrike({
+  id: 'judo-snap-down',
+  name: 'Collar-Tie Snap Down',
+  windupMs: 70,
+  impactMs: 85,
+  recoveryMs: 140,
+  damageMult: 1,
+  trailColor: '#F15BB5',
+  trailKind: 'fist-afterimages',
+  windup: keyPose({ hipX: -0.5, hipHeight: 33.6, torsoLean: 10, head: 2, footFront: plantedFoot(11.6, 0), footBack: plantedFoot(-9.8, 0), handFront: [27, -75], handBack: [21, -78] }),
+  impact: keyPose({ hipX: 2, hipHeight: 32.4, torsoLean: 28, head: 6, footFront: plantedFoot(12, -2), footBack: plantedFoot(-9, -6), handFront: [34, -55], handBack: [29, -53] }),
+});
+const JUDO_FOOT_SWEEP = makeStrike({
+  id: 'judo-foot-sweep',
+  name: 'Foot Sweep (De-Ashi-Barai)',
+  windupMs: 80,
+  impactMs: 80,
+  recoveryMs: 150,
+  damageMult: 1.15,
+  trailColor: '#F15BB5',
+  trailKind: 'side-arc',
+  windup: keyPose({ hipX: -1.2, hipHeight: 32.8, torsoLean: 12, head: 2, footFront: [10.5, -5, -12], footBack: plantedFoot(-10.5, 0), handFront: [20, -64], handBack: [16, -67] }),
+  impact: keyPose({ hipX: 0.8, hipHeight: 33, torsoLean: 20, head: 0, footFront: plantedFoot(31.5, -15), footBack: plantedFoot(-10.5, 0), handFront: [24, -62], handBack: [19, -65] }),
+});
+const JUDO_HIP_TOSS = makeStrike({
+  id: 'judo-hip-toss',
+  name: 'Hip Toss / Shoulder Throw',
+  windupMs: 95,
+  impactMs: 100,
+  recoveryMs: 165,
+  heavy: true,
+  damageMult: 1.45,
+  trailColor: '#F15BB5',
+  trailKind: 'seismic-rings',
+  windup: keyPose({ hipX: -0.5, hipHeight: 29, torsoLean: 22, head: 4, footFront: plantedFoot(11, -2), footBack: plantedFoot(-10, 0), handFront: [23, -65], handBack: [19, -68] }),
+  impact: keyPose({ hipX: 2, hipHeight: 30, torsoLean: 42, head: 10, footFront: plantedFoot(12.5, -8), footBack: plantedFoot(-7, -12), handFront: [33, -42], handBack: [26, -47] }),
 });
 
 // ------------------------------------------------------------------ Styles
@@ -1386,8 +1307,8 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: Bleed stacks without limit and can critically strike.',
     },
     idle: MT_IDLE,
-    strikes: [MT_ELBOW_KNEE],
-    specials: { flyingKnee: MT_FLYING_KNEE, counter: MT_ELBOW_KNEE },
+    strikes: [MT_TEEP, MT_SWITCH_ROUNDHOUSE, MT_ELBOW_SLASH, MT_CLINCH_KNEE],
+    specials: { flyingKnee: MT_FLYING_KNEE, counter: MT_ELBOW_SLASH },
   },
   {
     id: 'wingchun',
@@ -1415,8 +1336,64 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: parry chance rises to 60% and counter-kills grant +50% Gold.',
     },
     idle: WC_IDLE,
-    strikes: [WC_CHAIN_A, WC_CHAIN_B],
+    strikes: [WC_CHAIN_A, WC_CHAIN_B, WC_PAK_SAO_PALM, WC_LOW_SIDE_KICK],
     specials: { counter: WC_COUNTER },
+  },
+  {
+    id: 'karate',
+    name: 'Karate',
+    tagline: 'Shotokan / Kyokushin blitz: rooted linear punches and snapping kicks.',
+    emblem: 'palm',
+    abilities: { comboRamp: true },
+    unlockCost: 6500,
+    unlockWave: 26,
+    reach: 74,
+    baseInterval: 0.48,
+    trailColor: '#F97316',
+    trailKind: 'jab-streaks',
+    trailLabel: 'Linear blitz streaks',
+    attackDamageMult: 1.2,
+    armorPierce: 0,
+    accent: '#F97316',
+    passiveName: 'Blitz Combo Ramp',
+    passiveText:
+      'Each consecutive hit on the same enemy grants +8% Attack Speed. Caps at +80% (+160% with Black Belt) and resets on a new enemy.',
+    perks: {
+      yellow: 'Yellow belt: +10% crit chance with this style.',
+      green: 'Green belt: +10% Global Base Attack Power (permanent).',
+      black: 'Black belt: max combo cap doubles to +160% Attack Speed.',
+    },
+    idle: KARATE_IDLE,
+    strikes: [KARATE_OI_ZUKI, KARATE_GYAKU_ZUKI, KARATE_LOW_KICK, KARATE_MAE_GERI],
+    specials: { counter: KARATE_OI_ZUKI },
+  },
+  {
+    id: 'judo',
+    name: 'Judo',
+    tagline: 'Grappling throws and sweeps that launch the target.',
+    emblem: 'glove',
+    abilities: { launch: { distance: 45 } },
+    unlockCost: 9000,
+    unlockWave: 34,
+    reach: 50,
+    baseInterval: 0.72,
+    trailColor: '#F15BB5',
+    trailKind: 'fist-afterimages',
+    trailLabel: 'Pink grip streaks + throw rings',
+    attackDamageMult: 1.45,
+    armorPierce: 0,
+    accent: '#F15BB5',
+    passiveName: 'Throwing Launch',
+    passiveText:
+      'Throws, sweeps and grips launch the target 45px backward (72px at Black Belt), breaking their approach.',
+    perks: {
+      yellow: 'Yellow belt: +10% armor penetration with this style.',
+      green: 'Green belt: +10% Global Base Attack Power (permanent).',
+      black: 'Black belt: throw launch distance +60% (45px to 72px).',
+    },
+    idle: JUDO_IDLE,
+    strikes: [JUDO_SNAP_DOWN, JUDO_FOOT_SWEEP, JUDO_HIP_TOSS],
+    specials: { counter: JUDO_SNAP_DOWN },
   },
   // ------------------------------------------------------------ Hybrids
   {
@@ -1450,9 +1427,9 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Attack Speed (permanent).',
       black: 'Black belt: combo cap rises to +160% Attack Speed.',
     },
-    idle: BOXING_IDLE,
-    strikes: [KB_PUNCH, KB_KICK],
-    specials: { counter: KB_PUNCH },
+    idle: KB_IDLE,
+    strikes: [KB_LOW_KICK, KB_CROSS, KB_ROUNDHOUSE],
+    specials: { counter: KB_CROSS },
   },
   {
     id: 'lethwei',
@@ -1485,8 +1462,8 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +15% Global Attack Power (permanent).',
       black: 'Black belt: bleed stacks without limit and can critically strike.',
     },
-    idle: MT_IDLE,
-    strikes: [LW_ELBOW, LW_HEADBUTT],
+    idle: LW_IDLE,
+    strikes: [LW_ELBOW, LW_HEADBUTT, LW_OVERHAND],
     specials: { headbutt: LW_HEADBUTT_STUN, counter: LW_ELBOW },
   },
   {
@@ -1521,8 +1498,8 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Evasion & Parry Chance (permanent).',
       black: 'Black belt: parry chance rises to 60% and counter-kills grant +50% Gold.',
     },
-    idle: WC_IDLE,
-    strikes: [JKD_JAB, JKD_KICK],
+    idle: JKD_IDLE,
+    strikes: [JKD_JAB, JKD_CROSS, JKD_KICK],
     specials: { counter: JKD_JAB },
   },
   // ------------------------------------------------------------ Exotics
@@ -1552,7 +1529,7 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: Rope-Fist launch distance +60% (70 px to 112 px).',
     },
     idle: DAMBE_IDLE,
-    strikes: [DAMBE_ROPE_FIST, DAMBE_ROPE_HOOK],
+    strikes: [DAMBE_ROPE_FIST, DAMBE_ROPE_HOOK, DAMBE_ROPE_RISING],
     specials: { counter: DAMBE_ROPE_FIST },
   },
   {
@@ -1581,7 +1558,7 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: nerve-strike paralysis chance rises to 40%.',
     },
     idle: KALARI_IDLE,
-    strikes: [KALARI_SPLIT_KICK, KALARI_NERVE_PALM],
+    strikes: [KALARI_LOW_KICK, KALARI_NERVE_PALM, KALARI_SPLIT_KICK],
     specials: { counter: KALARI_NERVE_PALM },
   },
   {
@@ -1610,7 +1587,7 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: seismic stomp damage 100% becomes 150%.',
     },
     idle: BAJI_IDLE,
-    strikes: [BAJI_SHOULDER_CHECK, BAJI_IRON_FIST],
+    strikes: [BAJI_IRON_FIST, BAJI_SHOULDER_CHECK, BAJI_SEISMIC_STOMP],
     specials: { stomp: BAJI_SEISMIC_STOMP, counter: BAJI_SHOULDER_CHECK },
   },
   {
@@ -1639,7 +1616,7 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: bonus damage vs fast enemies rises from +150% to +200%.',
     },
     idle: SAVATE_IDLE,
-    strikes: [SAVATE_FOUETTE, SAVATE_CHASSE],
+    strikes: [SAVATE_COUP_BAS, SAVATE_FOUETTE, SAVATE_CHASSE],
     specials: { counter: SAVATE_FOUETTE },
   },
   {
@@ -1668,7 +1645,7 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: guaranteed crits vs knocked or slowed targets deal +50% crit damage.',
     },
     idle: DITANG_IDLE,
-    strikes: [DITANG_DROP, DITANG_SCISSOR],
+    strikes: [DITANG_DROP, DITANG_SWEEP, DITANG_SCISSOR],
     specials: { counter: DITANG_DROP },
   },
   {
@@ -1697,7 +1674,7 @@ export const STYLES: MartialStyle[] = [
       black: 'Black belt: each weaken stack is -20% instead of -15%.',
     },
     idle: PAN_IDLE,
-    strikes: [PAN_HAMMER_FIST, PAN_ELBOW_CHOP],
+    strikes: [PAN_HAMMER_FIST, PAN_ELBOW_CHOP, PAN_LOW_KICK],
     specials: { counter: PAN_HAMMER_FIST },
   },
 ];

@@ -111,7 +111,7 @@ const BLADED_WEAPONS = new Set<WeaponId>(['katana', 'takoba', 'karambit', 'urumi
 /** Weapons with a heavy wooden crack. */
 const WOOD_WEAPONS = new Set<WeaponId>(['bo', 'pudao']);
 /** Unarmed styles that read as kicks (heavier whoosh) instead of punches. */
-const KICK_STYLES = new Set(['taekwondo', 'kickboxing', 'savate', 'ditangquan', 'kalaripayattu']);
+const KICK_STYLES = new Set(['taekwondo', 'kickboxing', 'savate', 'ditangquan', 'kalaripayattu', 'karate']);
 
 class SfxEngine {
   private ctx: AudioContext | null = null;

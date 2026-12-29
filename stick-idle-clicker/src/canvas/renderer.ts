@@ -1349,6 +1349,34 @@ function drawStrikeTrail(
     ctx.beginPath();
     ctx.arc(cx, cy, 6 + u * 18, 0, TAU);
     ctx.stroke();
+  } else if (trail.kind === 'knee-arc') {
+    // Muay Thai clinch knee / Karate rising kick: arc sweeping up through the knee.
+    const knee = rig.kneeFront;
+    const foot = rig.ankleFront;
+    const cx = rig.hip.x;
+    const cy = rig.hip.y + 4;
+    const r = Math.max(16, dist({ x: cx, y: cy }, knee));
+    const angle = Math.atan2(knee.y - cy, knee.x - cx);
+    for (const [width, a] of [
+      [9, 0.2],
+      [4.6, 0.48],
+      [2.2, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * (width > 5 ? 0.86 : 0.98), angle - 0.9 * (0.35 + u * 0.65), angle + 0.22);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.72;
+    ctx.strokeStyle = '#FFE8B0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(foot.x - 6 * (0.4 + 0.6 * u), foot.y + 14);
+    ctx.lineTo(knee.x, knee.y);
+    ctx.lineTo(foot.x, foot.y);
+    ctx.stroke();
   } else if (trail.kind === 'rope-fist') {
     // Dambe: glowing #F77F00 impact rings around the oversized rope-wrapped rear fist.
     const fist = rig.handTipBack;
@@ -1930,11 +1958,11 @@ export class CombatRenderer {
     const ctx = this.ctx;
 
     // Exotic style accents: Dambe rope-wrapped rear fist, Savate glowing boot tips.
-    if (style.abilities.launch || style.abilities.savateBonus) {
+    if (style.id === 'dambe' || style.abilities.savateBonus) {
       ctx.save();
       ctx.translate(heroX, hipScreenY);
       ctx.scale(rigScale, rigScale);
-      if (style.abilities.launch) {
+      if (style.id === 'dambe') {
         const fist = rig.handTipBack;
         ctx.shadowColor = '#F77F00';
         ctx.shadowBlur = 14;
@@ -2351,11 +2379,11 @@ export class CombatRenderer {
     });
 
     // Exotic accents (same as the combat lane): rope-wrapped rear fist, boot glows.
-    if (style.abilities.launch || style.abilities.savateBonus) {
+    if (style.id === 'dambe' || style.abilities.savateBonus) {
       ctx.save();
       ctx.translate(heroX, groundY - rig.anchorY * scale);
       ctx.scale(scale, scale);
-      if (style.abilities.launch) {
+      if (style.id === 'dambe') {
         const fist = rig.handTipBack;
         ctx.fillStyle = '#F77F00';
         ctx.beginPath();
