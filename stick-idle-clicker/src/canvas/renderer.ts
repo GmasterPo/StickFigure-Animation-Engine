@@ -1120,8 +1120,9 @@ function drawBossGear(
 type TrailStyle = { color: string; kind: TrailKind };
 
 /**
- * Procedural motion trails drawn during the IMPACT phase of a strike, in the
- * hero's local rig space (units = rig units, facing +X).
+ * Procedural motion trails drawn during the extension phase of a strike (from
+ * the end of the windup to the peak-extension hit frame), in the hero's local
+ * rig space (units = rig units, facing +X).
  */
 function drawStrikeTrail(
   ctx: CanvasRenderingContext2D,
@@ -1134,7 +1135,7 @@ function drawStrikeTrail(
 ): void {
   if (progress < strike.windupEnd || progress > strike.impactEnd) return;
   const u = clamp01((progress - strike.windupEnd) / Math.max(0.0001, strike.impactEnd - strike.windupEnd));
-  const alpha = Math.sin(u * Math.PI) * alphaScale;
+  const alpha = Math.min(1, u * 4) * (1 - 0.35 * u) * alphaScale;
   if (alpha <= 0.02) return;
   const color = trail.color;
 
@@ -1165,6 +1166,126 @@ function drawStrikeTrail(
       ctx.arc(rig.shoulderFront.x, rig.shoulderFront.y, dist(rig.shoulderFront, rig.handTipFront), -0.9, 0.7);
       ctx.stroke();
     }
+  } else if (trail.kind === 'cross-streaks') {
+    // Rear-hand straight punch: gold streaks trailing the rear fist.
+    const tip = rig.handTipBack;
+    const len = 32 + 18 * u;
+    for (let i = 0; i < 3; i += 1) {
+      const oy = (i - 1) * 4.2;
+      const start = {
+        x: Math.max(rig.elbowBack.x + 4, tip.x - len * (0.75 + i * 0.18)),
+        y: tip.y + oy * 0.6,
+      };
+      ctx.globalAlpha = alpha * (0.85 - i * 0.2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.8 - i * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y + oy * 0.3);
+      ctx.lineTo(tip.x, tip.y + oy);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.fillStyle = '#FFE8B0';
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 3.2, 0, TAU);
+    ctx.fill();
+  } else if (trail.kind === 'hook-arc') {
+    // Lead hook: compact horizontal arc sweeping across head height.
+    const pivot = rig.shoulderFront;
+    const fist = rig.handTipFront;
+    const r = Math.max(14, dist(pivot, fist));
+    const end = Math.atan2(fist.y - pivot.y, fist.x - pivot.x);
+    const sweep = 1.05 + 0.45 * u;
+    for (const [width, spread, a] of [
+      [8, 1, 0.22],
+      [4, 0.7, 0.5],
+      [2.2, 0.45, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.ellipse(pivot.x, pivot.y, r, r * 0.45, -0.35, end - sweep * spread, end + 0.08);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillStyle = '#FFE8B0';
+    ctx.beginPath();
+    ctx.arc(fist.x, fist.y, 3.2, 0, TAU);
+    ctx.fill();
+  } else if (trail.kind === 'uppercut-arc') {
+    // Rear uppercut: rising vertical trail driven from the waist to chin height.
+    const fist = rig.handTipBack;
+    const start = { x: fist.x - 10, y: fist.y + 24 * (0.45 + 0.55 * u) };
+    const ctrl = { x: fist.x - 12, y: fist.y + 8 };
+    for (const [width, a] of [
+      [8, 0.22],
+      [4, 0.5],
+      [2.2, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.quadraticCurveTo(ctrl.x, ctrl.y, fist.x, fist.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.75;
+    ctx.strokeStyle = '#FFE8B0';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(fist.x - 1.5, fist.y + 16 * (0.4 + 0.6 * u));
+    ctx.lineTo(fist.x + 0.5, fist.y + 3);
+    ctx.stroke();
+  } else if (trail.kind === 'side-arc') {
+    // Side kick: straight thrust streaks trailing the kicking foot.
+    const foot = rig.ankleFront;
+    const tip = rig.toeFront;
+    const len = 30 + 22 * u;
+    for (let i = 0; i < 3; i += 1) {
+      const oy = (i - 1) * 5;
+      ctx.globalAlpha = alpha * (0.8 - i * 0.18);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3 - i * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(Math.min(foot.x, tip.x) - len * (0.7 + i * 0.15), foot.y + oy * 0.6);
+      ctx.lineTo(foot.x, foot.y + oy * 0.2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.strokeStyle = '#c8fff0';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(tip.x - 8 - u * 10, tip.y - 2);
+    ctx.lineTo(tip.x - 2, tip.y - 3);
+    ctx.stroke();
+  } else if (trail.kind === 'axe-arc') {
+    // Axe kick: tall vertical arc from overhead down through the target line.
+    const foot = rig.ankleFront;
+    const cx = rig.hip.x;
+    const cy = rig.hip.y - 8;
+    const r = Math.max(24, dist({ x: cx, y: cy }, foot));
+    const angle = Math.atan2(foot.y - cy, foot.x - cx);
+    for (const [width, spread, a] of [
+      [9, 0.95, 0.22],
+      [4.6, 0.7, 0.5],
+      [2.2, 0.45, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * (width > 5 ? 0.88 : 0.98), angle - spread * (0.5 + 0.5 * u), angle + 0.18);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.7;
+    ctx.strokeStyle = '#c8fff0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(foot.x - 1.5, foot.y - 24 * (0.4 + 0.6 * u));
+    ctx.lineTo(foot.x + 1, foot.y - 3);
+    ctx.stroke();
   } else if (trail.kind === 'crescent-arc') {
     // #06D6A0 crescent arcs swept by the kicking leg.
     const foot = rig.ankleFront;

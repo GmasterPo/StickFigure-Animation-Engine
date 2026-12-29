@@ -66,6 +66,11 @@ export interface Keyframe {
 export type TrailKind =
   | 'jab-streaks'
   | 'crescent-arc'
+  | 'cross-streaks'
+  | 'hook-arc'
+  | 'uppercut-arc'
+  | 'side-arc'
+  | 'axe-arc'
   | 'slash-marks'
   | 'fist-afterimages'
   | 'shockwave'
@@ -227,17 +232,20 @@ interface StrikeInput {
   recovery?: PoseInput;
 }
 
-/** Build a WINDUP -> IMPACT -> RECOVERY strike with exact frame durations. */
+/**
+ * Build a strike with three fixed phases: 20% anticipation/chamber, 30% fast
+ * extension with the hit frame at peak extension, and 50% snap recovery.
+ */
 export function makeStrike(input: StrikeInput): StrikeDef {
   const totalMs = input.windupMs + input.impactMs + input.recoveryMs;
-  const windupEnd = input.windupMs / totalMs;
-  const impactEnd = (input.windupMs + input.impactMs) / totalMs;
+  const windupEnd = 0.2;
+  const impactEnd = 0.5;
   return {
     id: input.id,
     name: input.name,
-    windupMs: input.windupMs,
-    impactMs: input.impactMs,
-    recoveryMs: input.recoveryMs,
+    windupMs: totalMs * 0.2,
+    impactMs: totalMs * 0.3,
+    recoveryMs: totalMs * 0.5,
     duration: totalMs / 1000,
     windupEnd,
     impactEnd,
@@ -251,7 +259,7 @@ export function makeStrike(input: StrikeInput): StrikeDef {
       { t: 0, pose: {} },
       { t: windupEnd, pose: input.windup, ease: 'smooth' },
       { t: impactEnd, pose: input.impact, ease: 'out' },
-      { t: 1, pose: input.recovery ?? {}, ease: 'smooth' },
+      { t: 1, pose: input.recovery ?? {}, ease: 'out' },
     ],
   };
 }
@@ -269,29 +277,20 @@ const BOXING_IDLE = pose({
   legBack: -20,
   kneeBack: 20,
 });
-const BOXING_WINDUP = pose({
-  torsoLean: 5,
-  armFront: 40,
-  elbowFront: 150,
-  armBack: 20,
-  elbowBack: 160,
-  legFront: 25,
-  kneeFront: 15,
-  legBack: -20,
-  kneeBack: 20,
-});
-const BOXING_IMPACT = pose({
-  torsoLean: 22,
-  armFront: 92,
-  elbowFront: 95,
-  armBack: 30,
-  elbowBack: 155,
-  legFront: 30,
-  kneeFront: 10,
-  legBack: -25,
-  kneeBack: 25,
-});
+// Four-punch chain: Jab -> Cross -> Lead Hook -> Rear Uppercut. Legs are solved
+// from foot targets so every punch starts and snaps back to the tight guard.
+const JAB_WINDUP = pose({ hipX: -0.3, hipY: 0, spin: 0, torsoLean: 8, head: 1, armFront: 62, elbowFront: -145, armBack: 68, elbowBack: -150, legFront: 30.7, kneeFront: -12.4, footFront: 12.4, legBack: 21.2, kneeBack: -36.4, footBack: 22.4 });
+const JAB_IMPACT = pose({ hipX: 1.5, hipY: 0, spin: 0, torsoLean: 13, head: 0, armFront: 107, elbowFront: 107, armBack: 68, elbowBack: -150, legFront: 32.3, kneeFront: -13.3, footFront: 13.3, legBack: 19.7, kneeBack: -40.6, footBack: 23.6 });
+const CROSS_WINDUP = pose({ hipX: -1.2, hipY: 0, spin: 0, torsoLean: 6, head: 1, armFront: 66, elbowFront: -146, armBack: 66, elbowBack: -152, legFront: 33.6, kneeFront: -12.5, footFront: 12.5, legBack: 24.3, kneeBack: -37, footBack: 23 });
+const CROSS_IMPACT = pose({ hipX: 3, hipY: 0, spin: 0, torsoLean: 24, head: -1, armFront: 64, elbowFront: -146, armBack: 98, elbowBack: 98, legFront: 30.1, kneeFront: -20.8, footFront: 20.8, legBack: 23.2, kneeBack: -48.4, footBack: 16.4 });
+const HOOK_WINDUP = pose({ hipX: -1.2, hipY: 0, spin: 0, torsoLean: 5, head: 1, armFront: 58, elbowFront: -155, armBack: 68, elbowBack: -150, legFront: 36.7, kneeFront: -15.2, footFront: 9.2, legBack: 24.3, kneeBack: -37, footBack: 23 });
+const HOOK_IMPACT = pose({ hipX: 1.8, hipY: 0, spin: 0, torsoLean: 17, head: 0, armFront: 80, elbowFront: 170, armBack: 68, elbowBack: -150, legFront: 41.4, kneeFront: -25.2, footFront: 3.2, legBack: 18.6, kneeBack: -40.3, footBack: 26.3 });
+const UPPERCUT_WINDUP = pose({ hipX: -1, hipY: 0, spin: 0, torsoLean: 20, head: 2, armFront: 66, elbowFront: -146, armBack: 35, elbowBack: 15, legFront: 44.8, kneeFront: -22.1, footFront: 22.1, legBack: 31.8, kneeBack: -46.6, footBack: 32.6 });
+const UPPERCUT_IMPACT = pose({ hipX: 1.5, hipY: 0, spin: 0, torsoLean: 12, head: -1, armFront: 66, elbowFront: -146, armBack: 65, elbowBack: 155, legFront: 30.4, kneeFront: -17, footFront: 17, legBack: 23.1, kneeBack: -45, footBack: 17 });
 const BOXING_TRAIL = { trailColor: '#FFD166', trailKind: 'jab-streaks' as const };
+const BOXING_CROSS_TRAIL = { trailColor: '#FFD166', trailKind: 'cross-streaks' as const };
+const BOXING_HOOK_TRAIL = { trailColor: '#FFD166', trailKind: 'hook-arc' as const };
+const BOXING_UPPERCUT_TRAIL = { trailColor: '#FFD166', trailKind: 'uppercut-arc' as const };
 
 const BOXING_JAB = makeStrike({
   id: 'jab',
@@ -301,32 +300,61 @@ const BOXING_JAB = makeStrike({
   recoveryMs: 120,
   damageMult: 1,
   ...BOXING_TRAIL,
-  windup: BOXING_WINDUP,
-  impact: BOXING_IMPACT,
+  windup: JAB_WINDUP,
+  impact: JAB_IMPACT,
 });
 
+const BOXING_CROSS = makeStrike({
+  id: 'cross',
+  name: 'Cross',
+  windupMs: 60,
+  impactMs: 95,
+  recoveryMs: 125,
+  damageMult: 1.25,
+  ...BOXING_CROSS_TRAIL,
+  windup: CROSS_WINDUP,
+  impact: CROSS_IMPACT,
+});
+
+const BOXING_LEAD_HOOK = makeStrike({
+  id: 'lead-hook',
+  name: 'Lead Hook',
+  windupMs: 65,
+  impactMs: 100,
+  recoveryMs: 135,
+  heavy: true,
+  damageMult: 1.6,
+  ...BOXING_HOOK_TRAIL,
+  windup: HOOK_WINDUP,
+  impact: HOOK_IMPACT,
+});
+
+/** Yellow belt / Brass Knuckles empowered Lead Hook (2.5x damage + micro-stun). */
 const BOXING_HOOK = makeStrike({
   id: 'lead-hook',
   name: 'Lead Hook',
-  windupMs: 60,
-  impactMs: 90,
-  recoveryMs: 120,
+  windupMs: 65,
+  impactMs: 100,
+  recoveryMs: 135,
   heavy: true,
   damageMult: 2.5,
   special: 'lead-hook',
-  ...BOXING_TRAIL,
-  windup: BOXING_WINDUP,
-  impact: {
-    torsoLean: 26,
-    armFront: 75,
-    elbowFront: 150,
-    armBack: 30,
-    elbowBack: 155,
-    legFront: 32,
-    kneeFront: 8,
-    legBack: -25,
-    kneeBack: 25,
-  },
+  ...BOXING_HOOK_TRAIL,
+  windup: HOOK_WINDUP,
+  impact: HOOK_IMPACT,
+});
+
+const BOXING_REAR_UPPERCUT = makeStrike({
+  id: 'rear-uppercut',
+  name: 'Rear Uppercut',
+  windupMs: 85,
+  impactMs: 105,
+  recoveryMs: 165,
+  heavy: true,
+  damageMult: 1.7,
+  ...BOXING_UPPERCUT_TRAIL,
+  windup: UPPERCUT_WINDUP,
+  impact: UPPERCUT_IMPACT,
 });
 
 // --------------------------------------------------------------- Taekwondo
@@ -342,20 +370,73 @@ const TKD_IDLE = pose({
   legBack: -25,
   kneeBack: 15,
 });
-const TKD_WINDUP = pose({
-  torsoLean: -15,
+// Three-kick chain: Lead Roundhouse -> Side Kick -> Axe Kick. Each kick starts
+// from a knee chamber, pivots the planted support foot and leans the torso back.
+const ROUNDHOUSE_CHAMBER = pose({ hipX: -1.5, hipY: 0, spin: 0, torsoLean: -14, head: 0, armFront: 52, elbowFront: 148, armBack: 52, elbowBack: -168, legFront: 131.4, kneeFront: -16.9, footFront: -38.1, legBack: 24.6, kneeBack: -49.6, footBack: 21.6 });
+const ROUNDHOUSE_IMPACT = pose({ hipX: 0.8, hipY: 0, spin: 0, torsoLean: -24, head: -4, armFront: 46, elbowFront: 150, armBack: 55, elbowBack: -162, legFront: 126.1, kneeFront: 149.9, footFront: -99.9, legBack: 18.5, kneeBack: -50.1, footBack: 16.1 });
+const SIDE_CHAMBER = pose({ hipX: -1.2, hipY: 0, spin: 0, torsoLean: -10, head: 0, armFront: 50, elbowFront: 152, armBack: 52, elbowBack: -168, legFront: 109.5, kneeFront: -42.8, footFront: -2.2, legBack: 23.9, kneeBack: -49.8, footBack: 19.8 });
+const SIDE_IMPACT = pose({ hipX: 1, hipY: 0, spin: 0, torsoLean: -26, head: -4, armFront: 46, elbowFront: 156, armBack: 55, elbowBack: -158, legFront: 102.4, kneeFront: 124.6, footFront: -124.6, legBack: 19.3, kneeBack: -52.2, footBack: 14.2 });
+const AXE_CHAMBER = pose({ hipX: -1, hipY: 0, spin: 0, torsoLean: -12, head: 0, armFront: 54, elbowFront: 150, armBack: 50, elbowBack: -170, legFront: 125.1, kneeFront: -37.5, footFront: -17.5, legBack: 22.5, kneeBack: -48.7, footBack: 22.7 });
+const AXE_IMPACT = pose({ hipX: 0.2, hipY: 0, spin: 0, torsoLean: -20, head: -2, armFront: 50, elbowFront: 150, armBack: 55, elbowBack: -162, legFront: 148.5, kneeFront: 167.1, footFront: -92.1, legBack: 19.2, kneeBack: -48.7, footBack: 18.7 });
+const TKD_TRAIL = { trailColor: '#06D6A0', trailKind: 'crescent-arc' as const };
+const TKD_SIDE_TRAIL = { trailColor: '#06D6A0', trailKind: 'side-arc' as const };
+const TKD_AXE_TRAIL = { trailColor: '#06D6A0', trailKind: 'axe-arc' as const };
+
+const TKD_LEAD_ROUNDHOUSE = makeStrike({
+  id: 'lead-roundhouse',
+  name: 'Lead Roundhouse',
+  windupMs: 120,
+  impactMs: 130,
+  recoveryMs: 180,
+  heavy: true,
+  damageMult: 1.2,
+  ...TKD_TRAIL,
+  windup: ROUNDHOUSE_CHAMBER,
+  impact: ROUNDHOUSE_IMPACT,
+});
+
+const TKD_SIDE_KICK = makeStrike({
+  id: 'side-kick',
+  name: 'Side Kick',
+  windupMs: 130,
+  impactMs: 120,
+  recoveryMs: 180,
+  heavy: true,
+  damageMult: 1.35,
+  ...TKD_SIDE_TRAIL,
+  windup: SIDE_CHAMBER,
+  impact: SIDE_IMPACT,
+});
+
+const TKD_AXE_KICK = makeStrike({
+  id: 'axe-kick',
+  name: 'Axe Kick',
+  windupMs: 150,
+  impactMs: 140,
+  recoveryMs: 190,
+  heavy: true,
+  damageMult: 1.6,
+  ...TKD_AXE_TRAIL,
+  windup: AXE_CHAMBER,
+  impact: AXE_IMPACT,
+});
+
+const TKD_TORNADO_WINDUP = pose({
+  torsoLean: -8,
   armFront: 15,
   elbowFront: 135,
   armBack: 15,
   elbowBack: 135,
-  legFront: 115,
-  kneeFront: 25,
+  legFront: 100,
+  kneeFront: 40,
   footFront: -80,
   legBack: -5,
   kneeBack: 10,
 });
-const TKD_IMPACT = pose({
-  torsoLean: -35,
+const TKD_TORNADO_IMPACT = pose({
+  torsoLean: -18,
+  hipY: -4,
+  spin: 360,
   armFront: -20,
   elbowFront: 90,
   armBack: -20,
@@ -365,20 +446,6 @@ const TKD_IMPACT = pose({
   footFront: -85,
   legBack: -10,
   kneeBack: 5,
-});
-const TKD_TRAIL = { trailColor: '#06D6A0', trailKind: 'crescent-arc' as const };
-
-const TKD_HIGH_KICK = makeStrike({
-  id: 'high-kick',
-  name: 'High Kick',
-  windupMs: 140,
-  impactMs: 110,
-  recoveryMs: 180,
-  heavy: true,
-  damageMult: 1.2,
-  ...TKD_TRAIL,
-  windup: TKD_WINDUP,
-  impact: TKD_IMPACT,
 });
 
 const TKD_TORNADO = makeStrike({
@@ -391,8 +458,8 @@ const TKD_TORNADO = makeStrike({
   damageMult: 1,
   special: 'tornado-kick',
   ...TKD_TRAIL,
-  windup: { ...TKD_WINDUP, legFront: 100, kneeFront: 40, torsoLean: -8 },
-  impact: { ...TKD_IMPACT, torsoLean: -18, hipY: -4, spin: 360 },
+  windup: TKD_TORNADO_WINDUP,
+  impact: TKD_TORNADO_IMPACT,
   recovery: { spin: 360 },
 });
 
@@ -577,9 +644,9 @@ const KB_PUNCH = makeStrike({
   recoveryMs: 120,
   damageMult: 1,
   trailColor: '#FFD166',
-  trailKind: 'jab-streaks',
-  windup: BOXING_WINDUP,
-  impact: BOXING_IMPACT,
+  trailKind: 'cross-streaks',
+  windup: CROSS_WINDUP,
+  impact: CROSS_IMPACT,
 });
 const KB_KICK = makeStrike({
   id: 'kb-roundhouse',
@@ -1258,12 +1325,12 @@ export const STYLES: MartialStyle[] = [
     passiveText:
       'Each consecutive hit on the same enemy grants +8% Attack Speed. Caps at +80% (+160% with Black Belt) and resets on a new enemy.',
     perks: {
-      yellow: 'Yellow belt: every 5th hit is a Lead Hook (2.5x damage + micro-stun).',
+      yellow: 'Yellow belt: Lead Hook in the combo deals 2.5x damage + micro-stun.',
       green: 'Green belt: +10% Global Attack Speed (permanent).',
       black: 'Black belt: max combo cap doubles to +160% Attack Speed.',
     },
     idle: BOXING_IDLE,
-    strikes: [BOXING_JAB],
+    strikes: [BOXING_JAB, BOXING_CROSS, BOXING_LEAD_HOOK, BOXING_REAR_UPPERCUT],
     specials: { hook: BOXING_HOOK, counter: BOXING_JAB },
   },
   {
@@ -1286,13 +1353,13 @@ export const STYLES: MartialStyle[] = [
     passiveText:
       'Strikes knock the target back 25px and deal 60% splash damage to enemies within 40px behind the target.',
     perks: {
-      yellow: 'Yellow belt: High Roundhouse crits deal +100% crit damage to knocked-back enemies.',
+      yellow: 'Yellow belt: Lead Roundhouse crits deal +100% crit damage to knocked-back enemies.',
       green: 'Green belt: +15% Global Crit Damage (permanent).',
       black: 'Black belt: every 4th attack is a 360° Tornado Kick that hits twice.',
     },
     idle: TKD_IDLE,
-    strikes: [TKD_HIGH_KICK],
-    specials: { tornado: TKD_TORNADO, counter: TKD_HIGH_KICK },
+    strikes: [TKD_LEAD_ROUNDHOUSE, TKD_SIDE_KICK, TKD_AXE_KICK],
+    specials: { tornado: TKD_TORNADO, counter: TKD_LEAD_ROUNDHOUSE },
   },
   {
     id: 'muaythai',

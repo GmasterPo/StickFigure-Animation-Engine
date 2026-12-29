@@ -1403,6 +1403,7 @@ export class GameEngine {
     const stats = this.cachedStats;
     const brassSynergy = stats.synergy !== null && stats.weapon.id === 'brass';
     const nextHit = this.boxingHitCount + 1;
+    const chainHasHook = style.strikes.some((s) => s.id === 'lead-hook');
     if (style.abilities.comboRamp && brassSynergy && style.specials.hook) {
       // Brass Knuckles + Boxing/Kickboxing: every 3rd consecutive hit is a Heavy Hook shockwave.
       if (nextHit % BRASS_HOOK_EVERY === 0) {
@@ -1415,8 +1416,15 @@ export class GameEngine {
         };
       }
     } else if (style.abilities.comboRamp && stats.beltIndex >= 1 && style.specials.hook) {
-      // Boxing/Kickboxing Yellow Belt: every 5th consecutive hit on the same target is the Lead Hook.
-      if (nextHit % 5 === 0) strike = style.specials.hook;
+      if (chainHasHook) {
+        // Boxing's combo chain already includes the Lead Hook; Yellow Belt empowers that punch.
+        if (strike.id === 'lead-hook') {
+          strike = { ...style.specials.hook, id: 'lead-hook', name: 'Lead Hook' };
+        }
+      } else if (nextHit % 5 === 0) {
+        // Other combo-ramp styles: every 5th consecutive hit on the same target is the Lead Hook.
+        strike = style.specials.hook;
+      }
     } else if (style.abilities.fifthHitStun && style.specials.headbutt) {
       // Lethwei: every 5th consecutive hit is a Headbutt Stun.
       if (nextHit % 5 === 0) strike = style.specials.headbutt;
@@ -1554,6 +1562,8 @@ export class GameEngine {
       passive: false,
       counterKill: isCounter,
     });
+    // Hit-stop fires right at the peak-extension hit frame, with every landed blow.
+    if (dealtToTarget.gt(0)) this.heroHitStop();
     this.emitEvent({ type: 'hit', weapon: stats.weapon.id, style: style.id, crit: isCrit });
     // Daily quests + Weapon Virtuoso: strikes landed while a Weapon + Style Synergy is active.
     if (stats.synergy !== null) this.applyProgression(this.progression.onSynergyHit());
@@ -1708,18 +1718,27 @@ export class GameEngine {
     }
   }
 
+  /** Brief hit-stop on every landed hero blow; shorter at very high attack speeds. */
+  private heroHitStop(): void {
+    const stop = Math.min(BALANCE.hitStopSeconds, Math.max(0.006, this.effectiveInterval() * 0.2));
+    this.hitStop = Math.max(this.hitStop, stop);
+  }
+
   /** 360-degree Tornado Kick: hits every living enemy in one sweep. */
   private resolveTornado(): void {
     const stats = this.cachedStats;
     const strike = stats.style.specials.tornado ?? stats.style.strikes[0];
     const targets = [...this.enemies];
+    let hitAny = false;
     for (const target of targets) {
       if (target.dying || target.hp.lte(0)) continue;
       const isCrit = Math.random() < stats.critChance;
       const base = stats.damage.mul(strike.damageMult);
       const damage = isCrit ? base.mul(stats.critDamage) : base;
       this.applyDamage(target, damage, { kind: 'tornado', isCrit, passive: true });
+      hitAny = true;
     }
+    if (hitAny) this.heroHitStop();
     // Tornado's second hit is the same sweep one beat later; this call is it.
   }
 

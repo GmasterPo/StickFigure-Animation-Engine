@@ -4,6 +4,7 @@ import {
   type EaseName,
   type JointPose,
   type Keyframe,
+  type PoseKey,
   type StrikeDef,
   type StyleId,
 } from '../data/styles';
@@ -386,9 +387,34 @@ function resolveFrame(idle: JointPose, frame: Keyframe): JointPose {
   return { ...idle, ...frame.pose };
 }
 
+/** Joint angles that interpolate along the shortest arc (never the long way round). */
+const WRAP_POSE_KEYS = new Set<PoseKey>([
+  'armFront',
+  'elbowFront',
+  'armBack',
+  'elbowBack',
+  'legFront',
+  'kneeFront',
+  'footFront',
+  'legBack',
+  'kneeBack',
+  'footBack',
+]);
+
+function shortestAngleDelta(from: number, to: number): number {
+  let delta = (to - from) % 360;
+  if (delta > 180) delta -= 360;
+  if (delta <= -180) delta += 360;
+  return delta;
+}
+
 function blendPose(a: JointPose, b: JointPose, w: number): JointPose {
   const out = { ...a };
-  for (const key of POSE_KEYS) out[key] = a[key] + (b[key] - a[key]) * w;
+  for (const key of POSE_KEYS) {
+    out[key] = WRAP_POSE_KEYS.has(key)
+      ? a[key] + shortestAngleDelta(a[key], b[key]) * w
+      : a[key] + (b[key] - a[key]) * w;
+  }
   return out;
 }
 
