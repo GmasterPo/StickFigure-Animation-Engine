@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: android-build-${{ github.ref }}
@@ -97,3 +97,21 @@ jobs:
           name: shadow-stick-release-aab
           path: stick-idle-clicker/android/app/build/outputs/bundle/release/app-release.aab
           if-no-files-found: error
+
+      - name: Publish latest debug APK to rolling release
+        # Keeps one prerelease updated with the newest debug APK so the in-app
+        # Settings button can download it without a GitHub login.
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release view android-debug-latest --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1 || \
+            gh release create android-debug-latest \
+              --repo "$GITHUB_REPOSITORY" \
+              --target "$GITHUB_SHA" \
+              --title "Shadow Stick Android debug build" \
+              --notes "Latest Android debug APK from main. Updated automatically by the Android Build workflow." \
+              --prerelease
+          gh release upload android-debug-latest \
+            android/app/build/outputs/apk/debug/app-debug.apk \
+            --repo "$GITHUB_REPOSITORY" \
+            --clobber

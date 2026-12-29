@@ -2002,6 +2002,63 @@ button {
   color: #93c5fd;
 }
 
+.settings-divider {
+  height: 1px;
+  background: rgba(148, 178, 230, 0.18);
+}
+
+.apk-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.apk-title {
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: #cbd5e1;
+}
+
+.apk-sub {
+  font-size: 9px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.apk-download-btn {
+  padding: 7px 10px;
+  border: 1px solid rgba(125, 211, 252, 0.45);
+  border-radius: 9px;
+  background: rgba(125, 211, 252, 0.16);
+  color: #e0f2fe;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.apk-download-btn:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.apk-status {
+  margin: 0;
+  font-size: 9px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+.apk-status.ok {
+  color: #86efac;
+}
+
+.apk-status.err {
+  color: #fca5a5;
+}
+
 /* ------------------------------- daily quests, achievements & toasts */
 
 .quests-btn {
