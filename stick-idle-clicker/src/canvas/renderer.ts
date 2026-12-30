@@ -1916,7 +1916,7 @@ export class CombatRenderer {
       activeStrike = hero.attack.strike;
       activeWeaponStrike = weaponStrikeFor(view.weaponId, hero.attack.index);
       pose = activeWeaponStrike
-        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, hero.attack.progress)
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, hero.attack.progress, activeStrike)
         : sampleStrikePose(stancePose, hero.attack.strike, hero.attack.progress);
     } else if (view.phase === 'RUNNING') {
       pose = runPose(view.time * 9.5);
@@ -1925,7 +1925,7 @@ export class CombatRenderer {
       activeStrike = style.strikes[0];
       activeWeaponStrike = weaponStrikeFor(view.weaponId, 0);
       pose = activeWeaponStrike
-        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, progress)
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, progress, activeStrike)
         : sampleStrikePose(stancePose, style.strikes[0], progress);
     } else {
       pose = stancePose;
@@ -2121,7 +2121,7 @@ export class CombatRenderer {
       ctx2.restore();
     }
     if (this.poseGuides) {
-      this.drawPoseGuides(rig, heroX, groundY, rigScale, style, weapon, activeWeaponStrike);
+      this.drawPoseGuides(rig, heroX, groundY, rigScale, style, weapon, activeWeaponStrike, activeStrike);
     }
   }
 
@@ -2137,6 +2137,7 @@ export class CombatRenderer {
     style: MartialStyle,
     weapon: WeaponDef,
     weaponStrike: WeaponStrikeDef | null,
+    strike: StrikeDef | null,
   ): void {
     const { ctx } = this;
     const hipScreenY = groundY - rig.anchorY * rigScale;
@@ -2265,7 +2266,8 @@ export class CombatRenderer {
     ctx.font = '800 9px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    const action = weaponStrike ? ` · ${weaponStrike.motion.toUpperCase()}` : '';
+    const body = strike?.signatureBody ? ` · ${strike.name.toUpperCase()}` : '';
+    const action = weaponStrike ? ` · ${weaponStrike.motion.toUpperCase()}${body}` : '';
     const label = `POSE GUIDES · ${style.name.toUpperCase()} · ${weapon.name.toUpperCase()}${action}`;
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';

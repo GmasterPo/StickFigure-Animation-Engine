@@ -114,6 +114,12 @@ export interface StrikeDef {
   trailColor: string;
   trailKind: TrailKind;
   special?: StrikeSpecial;
+  /**
+   * Signature body attack (kicks, headbutts, throws, stomp): when a weapon is
+   * equipped, keep this strike's torso, head, hip, spin and leg keyframes and
+   * use the weapon keyframes for the arms only.
+   */
+  signatureBody?: boolean;
   keyframes: Keyframe[];
 }
 
@@ -230,6 +236,7 @@ interface StrikeInput {
   trailColor: string;
   trailKind: TrailKind;
   special?: StrikeSpecial;
+  signatureBody?: boolean;
   windup: PoseInput;
   impact: PoseInput;
   recovery?: PoseInput;
@@ -258,6 +265,7 @@ export function makeStrike(input: StrikeInput): StrikeDef {
     trailColor: input.trailColor,
     trailKind: input.trailKind,
     special: input.special,
+    signatureBody: input.signatureBody,
     keyframes: [
       { t: 0, pose: {} },
       { t: windupEnd, pose: input.windup, ease: 'smooth' },
@@ -460,6 +468,7 @@ const TKD_TORNADO = makeStrike({
   heavy: true,
   damageMult: 1,
   special: 'tornado-kick',
+  signatureBody: true,
   ...TKD_TRAIL,
   windup: TKD_TORNADO_WINDUP,
   impact: TKD_TORNADO_IMPACT,
@@ -681,6 +690,7 @@ const MT_FLYING_KNEE = makeStrike({
   heavy: true,
   damageMult: 3,
   special: 'flying-knee',
+  signatureBody: true,
   trailColor: '#EF476F',
   trailKind: 'knee-arc',
   windup: keyPose({ hipX: -0.5, hipHeight: 39.2, torsoLean: 10, head: 2, footFront: plantedFoot(9.4, -15), footBack: plantedFoot(-9.2, -17), handFront: [16, -72], handBack: [10, -74] }),
@@ -816,6 +826,7 @@ const LW_HEADBUTT = makeStrike({
   recoveryMs: 150,
   heavy: true,
   damageMult: 1.2,
+  signatureBody: true,
   trailColor: '#FFD166',
   trailKind: 'shockwave',
   windup: LW_HEADBUTT_WINDUP,
@@ -830,6 +841,7 @@ const LW_HEADBUTT_STUN = makeStrike({
   heavy: true,
   damageMult: 1,
   special: 'headbutt-stun',
+  signatureBody: true,
   trailColor: '#FFD166',
   trailKind: 'shockwave',
   windup: LW_HEADBUTT_WINDUP,
@@ -1005,6 +1017,7 @@ const BAJI_SEISMIC_STOMP = makeStrike({
   heavy: true,
   damageMult: 1.1,
   special: 'seismic-stomp',
+  signatureBody: true,
   ...BAJI_TRAIL,
   windup: keyPose({ hipX: 0, hipHeight: 35, torsoLean: -4, head: 0, footFront: plantedFoot(16, 0), footBack: plantedFoot(-15.6, 0), handFront: [18, -78], handBack: [10, -80] }),
   impact: keyPose({ hipX: 0, hipHeight: 30.6, torsoLean: 14, head: 4, footFront: plantedFoot(16.8, 0), footBack: plantedFoot(-16.4, 0), handFront: [24, -38], handBack: [17, -36] }),
@@ -1217,6 +1230,7 @@ const JUDO_HIP_TOSS = makeStrike({
   recoveryMs: 165,
   heavy: true,
   damageMult: 1.45,
+  signatureBody: true,
   trailColor: '#F15BB5',
   trailKind: 'seismic-rings',
   windup: keyPose({ hipX: -0.5, hipHeight: 29, torsoLean: 22, head: 4, footFront: plantedFoot(11, -2), footBack: plantedFoot(-10, 0), handFront: [23, -65], handBack: [19, -68] }),

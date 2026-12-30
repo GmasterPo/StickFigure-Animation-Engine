@@ -444,13 +444,27 @@ export function sampleStrikePose(idle: JointPose, strike: StrikeDef, progress: n
   return sampleKeyframes(idle, strike.keyframes, progress);
 }
 
-/** Sample an equipped weapon's procedural strike keyframes over the active stance. */
+/**
+ * Sample an equipped weapon's procedural strike keyframes over the active
+ * stance. Signature body attacks keep the style strike's torso, head, hip, spin
+ * and leg keyframes; the weapon keyframes still drive both arms.
+ */
 export function sampleWeaponStrikePose(
   idle: JointPose,
   weaponStrike: WeaponStrikeDef,
   progress: number,
+  strike?: StrikeDef | null,
 ): JointPose {
-  return sampleKeyframes(idle, weaponStrike.keyframes, progress);
+  const weaponPose = sampleKeyframes(idle, weaponStrike.keyframes, progress);
+  if (!strike?.signatureBody) return weaponPose;
+  const bodyPose = sampleKeyframes(idle, strike.keyframes, progress);
+  return {
+    ...bodyPose,
+    armFront: weaponPose.armFront,
+    elbowFront: weaponPose.elbowFront,
+    armBack: weaponPose.armBack,
+    elbowBack: weaponPose.elbowBack,
+  };
 }
 
 /** Idle breathing: small offsets that never change the stance. */
