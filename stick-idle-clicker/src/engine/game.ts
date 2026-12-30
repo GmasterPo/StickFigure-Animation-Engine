@@ -249,7 +249,7 @@ interface EnemyState {
 }
 
 interface HeroState {
-  attack: { strike: StrikeDef; elapsed: number; progress: number; hit: boolean } | null;
+  attack: { strike: StrikeDef; elapsed: number; progress: number; hit: boolean; index: number } | null;
   tapAnim: number;
   flinch: number;
   counterAnim: number;
@@ -833,7 +833,7 @@ export class GameEngine {
     ) {
       primary.engaged = true;
       const knee = STYLE_BY_ID.muaythai.specials.flyingKnee;
-      this.hero.attack = { strike: knee, elapsed: 0, progress: 0, hit: false };
+      this.hero.attack = { strike: knee, elapsed: 0, progress: 0, hit: false, index: 0 };
       this.attackCooldown = this.effectiveInterval();
     } else {
       primary.engaged = true;
@@ -1397,7 +1397,8 @@ export class GameEngine {
     const primary = this.enemies[0];
     if (!primary) return;
     const style = this.cachedStats.style;
-    let strike = style.strikes[this.hero.strikeIndex % style.strikes.length];
+    const comboIndex = this.hero.strikeIndex % style.strikes.length;
+    let strike = style.strikes[comboIndex];
     this.hero.strikeIndex += 1;
 
     const stats = this.cachedStats;
@@ -1437,7 +1438,7 @@ export class GameEngine {
       if (this.tkdAttackCounter % 4 === 0) strike = style.specials.tornado;
     }
 
-    this.hero.attack = { strike, elapsed: 0, progress: 0, hit: false };
+    this.hero.attack = { strike, elapsed: 0, progress: 0, hit: false, index: comboIndex };
     this.attackCooldown = this.effectiveInterval();
   }
 
@@ -2599,7 +2600,7 @@ export class GameEngine {
       danRank: this.danRank,
       hero: {
         attack: this.hero.attack
-          ? { strike: this.hero.attack.strike, progress: this.hero.attack.progress }
+          ? { strike: this.hero.attack.strike, progress: this.hero.attack.progress, index: this.hero.attack.index }
           : null,
         tapAnim: this.hero.tapAnim,
         tapDuration: HERO_TAP_DURATION,

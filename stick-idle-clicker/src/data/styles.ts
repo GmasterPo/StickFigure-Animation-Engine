@@ -485,8 +485,8 @@ const RIG_SHOULDER_WIDTH = 4.4;
 const LEG_POLE = { x: 1, y: -0.2 };
 const ARM_POLE = { x: 0, y: 1 };
 
-type FootTarget = [x: number, y: number, pitch: number];
-type HandTarget = [x: number, y: number];
+export type FootTarget = [x: number, y: number, pitch: number];
+export type HandTarget = [x: number, y: number];
 
 function dirVec(deg: number): { x: number; y: number } {
   const r = deg * POSE_DEG;
@@ -531,11 +531,11 @@ function solveBone(
 }
 
 /** A grounded foot target: the lowest point (toe for a raised heel) sits on y = 0. */
-function plantedFoot(x: number, pitch = 0): FootTarget {
+export function plantedFoot(x: number, pitch = 0): FootTarget {
   return [x, RIG_FOOT * Math.sin(Math.min(0, pitch) * POSE_DEG), pitch];
 }
 
-interface KeyPoseInput {
+export interface KeyPoseInput {
   hipX?: number;
   torsoLean: number;
   head?: number;
@@ -550,7 +550,7 @@ interface KeyPoseInput {
   armBack?: [number, number];
 }
 
-function keyPose(k: KeyPoseInput): JointPose {
+export function keyPose(k: KeyPoseInput): JointPose {
   const hipX = k.hipX ?? 0;
   const lean = k.torsoLean;
   const torsoA = 180 - lean;

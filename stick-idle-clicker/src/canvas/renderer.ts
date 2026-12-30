@@ -11,6 +11,7 @@ import {
   type TrailKind,
 } from '../data/styles';
 import { WEAPON_BY_ID, type WeaponDef, type WeaponId } from '../data/weapons';
+import { weaponStrikeFor, type WeaponStrikeDef } from '../data/weaponStrikes';
 import type { BossView, EnemyView, FloatKind, GameView } from '../engine/types';
 import {
   computeRig,
@@ -20,6 +21,7 @@ import {
   sampleIdlePose,
   sampleStancePose,
   sampleStrikePose,
+  sampleWeaponStrikePose,
   stanceForStyle,
   type Rig,
   type Vec,
@@ -1909,15 +1911,22 @@ export class CombatRenderer {
     const stancePose = computeStancePose(this.resolveStanceTargets(view.styleId, view.time, nowMs));
     let pose: JointPose;
     let activeStrike: StrikeDef | null = null;
+    let activeWeaponStrike: WeaponStrikeDef | null = null;
     if (hero.attack) {
       activeStrike = hero.attack.strike;
-      pose = sampleStrikePose(stancePose, hero.attack.strike, hero.attack.progress);
+      activeWeaponStrike = weaponStrikeFor(view.weaponId, hero.attack.index);
+      pose = activeWeaponStrike
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, hero.attack.progress)
+        : sampleStrikePose(stancePose, hero.attack.strike, hero.attack.progress);
     } else if (view.phase === 'RUNNING') {
       pose = runPose(view.time * 9.5);
     } else if (hero.tapAnim > 0) {
-      const progress = 1 - hero.tapAnim / hero.tapDuration;
+      const progress = clamp01(1 - hero.tapAnim / hero.tapDuration);
       activeStrike = style.strikes[0];
-      pose = sampleStrikePose(stancePose, style.strikes[0], clamp01(progress));
+      activeWeaponStrike = weaponStrikeFor(view.weaponId, 0);
+      pose = activeWeaponStrike
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, progress)
+        : sampleStrikePose(stancePose, style.strikes[0], progress);
     } else {
       pose = stancePose;
     }
@@ -2111,14 +2120,24 @@ export class CombatRenderer {
       ctx2.fill();
       ctx2.restore();
     }
-    if (this.poseGuides) this.drawPoseGuides(rig, heroX, groundY, rigScale, style);
+    if (this.poseGuides) {
+      this.drawPoseGuides(rig, heroX, groundY, rigScale, style, weapon, activeWeaponStrike);
+    }
   }
 
   /**
    * Dev-only POSE GUIDES overlay: draws the joint chain, ground plane, facing
    * arrow and interior knee angles so stance silhouettes can be checked.
    */
-  private drawPoseGuides(rig: Rig, heroX: number, groundY: number, rigScale: number, style: MartialStyle): void {
+  private drawPoseGuides(
+    rig: Rig,
+    heroX: number,
+    groundY: number,
+    rigScale: number,
+    style: MartialStyle,
+    weapon: WeaponDef,
+    weaponStrike: WeaponStrikeDef | null,
+  ): void {
     const { ctx } = this;
     const hipScreenY = groundY - rig.anchorY * rigScale;
     const inv = 1 / Math.max(0.2, rigScale);
@@ -2246,7 +2265,8 @@ export class CombatRenderer {
     ctx.font = '800 9px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
-    const label = `POSE GUIDES · ${style.name.toUpperCase()}`;
+    const action = weaponStrike ? ` · ${weaponStrike.motion.toUpperCase()}` : '';
+    const label = `POSE GUIDES · ${style.name.toUpperCase()} · ${weapon.name.toUpperCase()}${action}`;
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';
     ctx.strokeText(label, 10, 32);

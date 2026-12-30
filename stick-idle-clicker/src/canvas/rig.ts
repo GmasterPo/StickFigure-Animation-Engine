@@ -15,6 +15,7 @@ import {
   type StanceDef,
   type StanceTargets,
 } from '../data/stances';
+import type { WeaponStrikeDef } from '../data/weaponStrikes';
 
 export interface Vec {
   x: number;
@@ -441,6 +442,15 @@ export function sampleKeyframes(idle: JointPose, keyframes: Keyframe[], progress
 
 export function sampleStrikePose(idle: JointPose, strike: StrikeDef, progress: number): JointPose {
   return sampleKeyframes(idle, strike.keyframes, progress);
+}
+
+/** Sample an equipped weapon's procedural strike keyframes over the active stance. */
+export function sampleWeaponStrikePose(
+  idle: JointPose,
+  weaponStrike: WeaponStrikeDef,
+  progress: number,
+): JointPose {
+  return sampleKeyframes(idle, weaponStrike.keyframes, progress);
 }
 
 /** Idle breathing: small offsets that never change the stance. */

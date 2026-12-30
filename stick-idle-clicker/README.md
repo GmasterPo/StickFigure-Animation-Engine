@@ -48,6 +48,7 @@ src/
     styles.ts    All base, hybrid and exotic styles: 20/30/50 strike keyframes,
                  combos, reach px, trail colours, passives and belt perks
     stances.ts   explicit grounded stance targets and idle motion for every style
+    weaponStrikes.ts  per-weapon 20/30/50 swing, thrust and slam keyframes for every armed weapon
     weapons.ts   6 procedural weapons: stats, level scaling (1.18^level), unlock waves, synergies
     enemies.ts   Street Brawler, Riot Shielder, Shadow Assassin, Iron Brute, Acrobat
   components/  CombatViewport, StatHeader, UpgradePanel, UpgradesTab, StylesTab,
@@ -64,7 +65,8 @@ src/
    animation frame, and `CombatViewport` calls `game.update(dt)`.
 2. `COMBAT`: when the lead enemy reaches the active style's reach, scrolling slows
    and the squad queues behind it at `BALANCE.queueSpacing` world px. Auto-attacks
-   use the style's keyframe strikes (with a coloured motion trail during IMPACT);
+   use the equipped weapon's swing, thrust or slam keyframes when armed (Bare Fists
+   keeps the style's keyframe strikes), with a coloured motion trail during IMPACT;
    the lead enemy throws telegraphed attacks that can be evaded or parried.
 3. `DYING`: when the lead enemy reaches 0 HP it is launched off the right edge
    with knockback physics while the rest of the squad keeps approaching. When the
@@ -121,10 +123,13 @@ torso 0.32H, upper arm 0.16H, forearm 0.16H, thigh 0.22H, shin 0.22H.
 Every style has its own grounded stance in `src/data/stances.ts` and cycles a
 3-4 strike combo (`STYLES[].strikes`). Strike keyframes keep the same timing
 split: 20% anticipation, 30% fast extension with the hit frame at 50% progress,
-then 50% guard recovery. Changing style blends the stance and joint targets over
-180 ms (`STANCE_BLEND_SECONDS`). The dev POSE GUIDES button overlays joints, knee
-angles, the ground plane and foot contact rings to check grounded feet and
-forward knee flexion.
+then 50% guard recovery. Every armed weapon also has three procedural strike
+sequences in `src/data/weaponStrikes.ts` (swing, thrust or slam) that replace the
+upper-body attack pose while keeping the active style's planted feet, knees and
+hip; Bare Fists keeps the style's own strike keyframes. Changing style blends the
+stance and joint targets over 180 ms (`STANCE_BLEND_SECONDS`). The dev POSE GUIDES
+button overlays joints, knee angles, the ground plane and foot contact rings to
+check grounded feet and forward knee flexion.
 
 | Style | Reach | Interval | Trail | Passive |
 | --- | --- | --- | --- | --- |
