@@ -14,9 +14,9 @@ export const BALANCE = {
   // scaled by the strike's own damage data, heavy strikes and Panantukan weaken.
   baseHeroHp: 100,
   /** Fraction of hero max HP restored after clearing a wave. */
-  heroWaveHealFraction: 0.25,
+  heroWaveHealFraction: 0.15,
   /** Fraction of hero max HP regenerated per second while walking between waves. */
-  heroRunRegenPerSecond: 0.05,
+  heroRunRegenPerSecond: 0.02,
   /** Base enemy hit damage as a fraction of hero max HP. */
   enemyHitFraction: 0.09,
   /** Extra hit-damage multiplier for heavy enemy strikes. */

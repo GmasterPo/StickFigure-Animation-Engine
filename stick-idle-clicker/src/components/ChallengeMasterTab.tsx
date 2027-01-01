@@ -32,7 +32,7 @@ export function ChallengeMasterTab() {
             <div className="challenge-card-title">Auto-Farm · Wave {farm.farmWave}</div>
             <p className="challenge-card-copy">
               The Stage {farm.bossWave} Boss ({nextBossName}) escaped. Farm Wave {farm.farmWave} until you are
-              ready, then challenge it again with a fresh 30s timer.
+              ready, then challenge it again with a fresh 35s timer.
             </p>
             <button
               type="button"
@@ -47,7 +47,7 @@ export function ChallengeMasterTab() {
           <>
             <div className="challenge-card-title">Stage {game.wave} Boss is on the lane</div>
             <p className="challenge-card-copy">
-              Tap in the gold ring to counter the telegraphed heavy attack before the 30s timer runs out.
+              Tap in the gold ring to counter the telegraphed heavy attack before the 35s timer runs out.
             </p>
           </>
         ) : (

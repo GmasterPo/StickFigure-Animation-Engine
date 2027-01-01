@@ -70,7 +70,7 @@ export const BOSS_SCALE = 1.75;
 export const BOSS_STROKE_MULT = 2.2;
 
 /** Seconds on the boss countdown before the Auto-Farm fallback starts. */
-export const BOSS_TIMER_SECONDS = 30;
+export const BOSS_TIMER_SECONDS = 35;
 /** Seconds between telegraphed heavy attacks. */
 export const BOSS_HEAVY_EVERY = 6;
 /** Telegraphed windup duration in seconds. */
@@ -79,7 +79,7 @@ export const BOSS_HEAVY_WINDUP = 1.2;
 export const BOSS_COUNTER_WINDOW = 0.35;
 /** Hit-stop freeze on a Perfect Counter (60ms). */
 export const BOSS_COUNTER_HITSTOP = 0.06;
-/** Perfect Counter deals 5x damage as a guaranteed critical hit. */
+/** Perfect Counter deals 5x damage (Taekwondo 8x) as a guaranteed critical hit. */
 export const BOSS_COUNTER_DAMAGE_MULT = 5;
 /** Brief stagger applied to the boss after a Perfect Counter. */
 export const BOSS_COUNTER_STAGGER = 0.6;

@@ -222,6 +222,8 @@ export interface MartialStyle {
   trailKind: TrailKind;
   trailLabel: string;
   attackDamageMult: number;
+  /** Style-specific Perfect Counter damage multiplier (defaults to BOSS_COUNTER_DAMAGE_MULT). */
+  counterDamageMult?: number;
   /** Fraction of enemy shield/armor that is ignored (Muay Thai = 0.6). */
   armorPierce: number;
   /** Wing Chun only: parry chances. */
@@ -1209,16 +1211,17 @@ export const STYLES: MartialStyle[] = [
     unlockCost: 400,
     unlockWave: 5,
     reach: 95,
-    baseInterval: 0.75,
+    baseInterval: 0.7,
     trailColor: '#06D6A0',
     trailKind: 'crescent-arc',
     trailLabel: 'Crescent kick arcs',
-    attackDamageMult: 1.3,
+    attackDamageMult: 1.5,
+    counterDamageMult: 8,
     armorPierce: 0,
     accent: '#06D6A0',
     passiveName: 'Knockback Cleave',
     passiveText:
-      'Strikes knock the target back 25px and deal 60% splash damage to enemies within 40px behind the target.',
+      'Strikes knock the target back 25px and deal 60% splash damage to enemies within 40px behind the target. Perfect Counters deal 8x damage instead of 5x.',
     perks: {
       yellow: 'Yellow belt: Lead Roundhouse crits deal +100% crit damage to knocked-back enemies.',
       green: 'Green belt: +15% Global Crit Damage (permanent).',

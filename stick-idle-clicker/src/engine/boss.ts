@@ -68,7 +68,7 @@ export interface BossTickEvents {
   heavyStarted: boolean;
   auraStarted: boolean;
   auraEnded: boolean;
-  /** The 30-second countdown reached zero. */
+  /** The boss countdown reached zero. */
   timerExpired: boolean;
 }
 
@@ -237,7 +237,9 @@ export function rollBossGemDrop(wave: number, rng: () => number = Math.random): 
   return rng() < BOSS_GEM_DROP_CHANCE ? bossGemDropForWave(wave) : 0;
 }
 
-/** Perfect Counter damage: 5x damage as a guaranteed critical hit. */
+/** Perfect Counter damage: 5x damage (Taekwondo 8x) as a guaranteed critical hit. */
 export function bossCounterDamage(stats: PlayerStats): Decimal {
-  return stats.damage.mul(BOSS_COUNTER_DAMAGE_MULT).mul(stats.critDamage);
+  return stats.damage
+    .mul(stats.style.counterDamageMult ?? BOSS_COUNTER_DAMAGE_MULT)
+    .mul(stats.critDamage);
 }

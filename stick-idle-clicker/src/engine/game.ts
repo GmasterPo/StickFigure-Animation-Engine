@@ -343,7 +343,7 @@ export class GameEngine {
   dojoGems = 0;
   /** Active Stage Boss encounter while a boss is on the lane. */
   private bossRuntime: BossEncounter | null = null;
-  /** Auto-Farm fallback after the 30s boss timer expires. */
+  /** Auto-Farm fallback after the boss timer expires. */
   private bossFallback: { farmWave: number; bossWave: number } | null = null;
 
   // 5-Wave Combat Zones & style adaptation.
@@ -1164,7 +1164,7 @@ export class GameEngine {
     }
   }
 
-  /** 30s ran out: the boss escapes and the lane auto-farms Wave - 1 until challenged again. */
+  /** Boss timer ran out: the boss escapes and the lane auto-farms Wave - 1 until challenged again. */
   private expireBossTimer(): void {
     const bossWave = this.wave;
     this.bossRuntime = null;
@@ -1196,7 +1196,7 @@ export class GameEngine {
     return this.enemies.some((enemy) => enemy.boss !== null);
   }
 
-  /** Leave Auto-Farm and challenge the Stage Boss again with a fresh 30s timer. */
+  /** Leave Auto-Farm and challenge the Stage Boss again with a fresh timer. */
   challengeBoss(): boolean {
     if (!this.bossFallback) return false;
     const bossWave = this.bossFallback.bossWave;
@@ -1528,7 +1528,7 @@ export class GameEngine {
         // A boss telegraph tap is also a manual canvas tap for the Tap-to-Assist quest.
         this.applyProgression(this.progression.onTapAssist());
         if (outcome.result === 'perfect') {
-          // Perfect Counter: 60ms hit-stop, screen shake, 5x guaranteed crit, cancels the attack.
+          // Perfect Counter: 60ms hit-stop, screen shake, style counter multiplier as a guaranteed crit, cancels the attack.
           this.hero.attack = null;
           this.hero.flinch = 0;
           this.hero.counterAnim = COUNTER_ANIM_DURATION;

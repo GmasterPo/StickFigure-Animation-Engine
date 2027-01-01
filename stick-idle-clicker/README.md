@@ -86,8 +86,8 @@ src/
 
 - **Player health bar:** the hero has a 100 HP pool (`BALANCE.baseHeroHp`) drawn
   above the hero on the canvas with the current `HP x/100` value. Enemy hits
-  flash the bar red and float a red damage number. Clearing a wave restores 25%
-  HP (boss auto-farm loops included) and walking between waves regenerates 5%
+  flash the bar red and float a red damage number. Clearing a wave restores 15%
+  HP (boss auto-farm loops included) and walking between waves regenerates 2%
   HP per second. At 0 HP the hero is knocked out: the lane clears, the current
   wave restarts after a short delay, and HP resets to full. Hero HP is run state,
   so no save schema change is needed and old saves keep working.
@@ -276,10 +276,10 @@ procedural weapon preview, stats, synergy and unlock button.
 
 Every 10th wave is a **Stage Boss** stage. Normal enemy spawns pause and one boss
 slides in at 1.75x scale with thicker strokes and flowing headband trails. A
-Boss Health Bar and a 30-second countdown timer sit across the top of the
+Boss Health Bar and a 35-second countdown timer sit across the top of the
 combat canvas (`src/canvas/renderer.ts`, data in `src/data/bosses.ts`).
 
-- **Auto-Farm fallback:** if the 30-second timer runs out, the boss escapes and
+- **Auto-Farm fallback:** if the 35-second timer runs out, the boss escapes and
 the lane farms `Wave - 1` in an auto-loop. A glowing **Challenge Boss** button
 appears in the Combat Viewport (`src/components/CombatViewport.tsx`) to retry
 with a fresh timer, so idle players never get soft-locked.
@@ -291,7 +291,8 @@ It freezes in an exaggerated pose, shows a flashing `!`, and a shrinking target
 ring converges onto the fixed Gold Counter Zone around the hero.
   - **Perfect Counter (0.35s window):** tap the canvas while the rings overlap.
     The attack is cancelled, the hero gets a 60ms hit-stop and screen shake,
-    `PERFECT COUNTER!` floats up, and the boss takes a 5x guaranteed critical hit.
+    `PERFECT COUNTER!` floats up, and the boss takes a 5x guaranteed critical hit
+    (Taekwondo deals 8x).
   - **Early tap:** tapping before the window does not counter, but halves the
     incoming stun (0.75s instead of 1.5s). A missed window stuns the hero for 1.5s.
 - **Boss poise:** a Stage Boss cannot be re-stunned while a stun is active, is
