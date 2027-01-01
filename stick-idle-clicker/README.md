@@ -99,9 +99,9 @@ src/
   favors `finisher` patterns, and a slow effective attack interval or a hero
   mid-strike favors `fast` patterns.
 - **Enemy hit damage:** each landed strike deals a share of hero max HP
-  (`BALANCE.enemyHitFraction` 7.5% × strike `damageMult`, ×1.6 when the strike
+  (`BALANCE.enemyHitFraction` 9% × strike `damageMult`, ×1.6 when the strike
   is `heavy`, reduced by Panantukan weaken stacks down to 25%). Stage Boss
-  telegraphed heavies deal 22% hero max HP. Wing Chun parry, global evasion,
+  telegraphed heavies deal 25% hero max HP. Wing Chun parry, global evasion,
   Ditangquan tumble evade, Twin Tonfas reflect and Panantukan weaken all apply
   to these hits.
 

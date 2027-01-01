@@ -18,11 +18,11 @@ export const BALANCE = {
   /** Fraction of hero max HP regenerated per second while walking between waves. */
   heroRunRegenPerSecond: 0.05,
   /** Base enemy hit damage as a fraction of hero max HP. */
-  enemyHitFraction: 0.075,
+  enemyHitFraction: 0.09,
   /** Extra hit-damage multiplier for heavy enemy strikes. */
   enemyHeavyHitMult: 1.6,
   /** Stage Boss telegraphed heavy hit as a fraction of hero max HP. */
-  bossHeavyHitFraction: 0.22,
+  bossHeavyHitFraction: 0.25,
 
   // Enemy scaling per wave.
   baseEnemyHp: 25,
