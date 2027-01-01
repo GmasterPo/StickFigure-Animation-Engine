@@ -19,6 +19,9 @@ export interface HeroView {
   /** Seconds left on the Fresh Stance attack-speed burst after a style switch. */
   freshStance: number;
   freshStanceDuration: number;
+  /** Current hero health (enemy hits deal a share of hpMax). */
+  hp: number;
+  hpMax: number;
 }
 
 export interface EnemyAttackView {
@@ -107,7 +110,8 @@ export type FloatKind =
   | 'reflect'
   | 'counter'
   | 'gem'
-  | 'advantage';
+  | 'advantage'
+  | 'hurt';
 
 /** 5-wave Combat Zone state for the canvas tint and quick-swap UI. */
 export interface ZoneView {
@@ -202,6 +206,29 @@ export interface GameView {
   adaptation: AdaptationView;
   /** True when the equipped style has Counter Advantage vs the primary target. */
   advantage: boolean;
+}
+
+/** Result of a Challenge Master duel, shown on the Challenge Master screen. */
+export interface MasterDuelSummary {
+  masterId: number;
+  result: 'victory' | 'defeat';
+  reason: 'defeated' | 'knockout' | 'timeout';
+  /** Seconds left on the 35s duel timer when the duel ended. */
+  timeLeft: number;
+  /** Seconds the duel lasted (35 - timeLeft). */
+  elapsed: number;
+  /** Damage dealt to the Master during the duel. */
+  damageDealt: Decimal;
+  /** Master max HP at duel start. */
+  masterHpMax: Decimal;
+  /** Weapon unlocked by this Master (awarded only on the first victory). */
+  rewardWeaponId: WeaponId;
+  /** Trophy unlocked by this Master (awarded only on the first victory). */
+  trophyId: string;
+  /** True when this victory granted the weapon and trophy for the first time. */
+  awarded: boolean;
+  /** True for a victory replay of an already defeated Master. */
+  replay: boolean;
 }
 
 /** Transient gameplay events emitted by the engine for audio feedback and UI toasts. */

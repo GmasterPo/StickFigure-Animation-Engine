@@ -1,5 +1,6 @@
 import Decimal from 'break_infinity.js';
 import type { AudioSettingsState } from '../audio/sfx';
+import { CHALLENGE_MASTERS } from '../data/challengeMasters';
 import { STYLES, type StyleId } from '../data/styles';
 import { UPGRADES, type UpgradeId } from '../data/upgrades';
 import { WEAPONS, WEAPON_MAX_LEVEL, type WeaponId } from '../data/weapons';
@@ -117,6 +118,9 @@ export interface SerializedEngineState {
   autoAdapt: boolean;
   // Daily quests, lifetime achievement counters and the quest boost timer.
   progression: ProgressionSaveData;
+  // Challenge Master progress.
+  defeatedMasterIds: number[];
+  unlockedTrophyIds: string[];
   // Audio settings snapshot.
   audio: AudioSettingsState;
   // Misc bookkeeping.
@@ -148,6 +152,8 @@ export interface EngineState {
   favoriteStyles: StyleId[];
   autoAdapt: boolean;
   progression: ProgressionSaveData;
+  defeatedMasterIds: number[];
+  unlockedTrophyIds: string[];
   audio: AudioSettingsState;
   totalPlayTime: number;
   lastSaved: number;
@@ -239,6 +245,8 @@ export function createDefaultEngineState(): EngineState {
     favoriteStyles: [],
     autoAdapt: true,
     progression: new ProgressionTracker().serialize(),
+    defeatedMasterIds: [],
+    unlockedTrophyIds: [],
     audio: { ...DEFAULT_AUDIO_SETTINGS },
     totalPlayTime: 0,
     lastSaved: 0,
@@ -284,6 +292,8 @@ export function cloneEngineState(source: EngineState): EngineState {
     chiLevels: { ...source.chiLevels },
     favoriteStyles: [...source.favoriteStyles],
     progression: cloneProgression(source.progression),
+    defeatedMasterIds: [...source.defeatedMasterIds],
+    unlockedTrophyIds: [...source.unlockedTrophyIds],
     audio: { ...source.audio },
   };
 }
@@ -606,6 +616,24 @@ function normalizeState(source: Record<string, unknown> | null, saveTimestamp: n
   });
   const progression = tracker.serialize();
 
+  // Challenge Master progress. Defeated master ids must exist (1..15) and each
+  // defeated Master also restores its trophy id.
+  const masterIdSet = new Set(CHALLENGE_MASTERS.map((master) => master.id));
+  const trophyIdSet = new Set(CHALLENGE_MASTERS.map((master) => master.trophyId));
+  const defeatedMasterIds: number[] = [];
+  if (Array.isArray(source.defeatedMasterIds)) {
+    for (const raw of source.defeatedMasterIds) {
+      const id = Math.floor(Number(raw));
+      if (Number.isFinite(id) && masterIdSet.has(id) && !defeatedMasterIds.includes(id)) defeatedMasterIds.push(id);
+    }
+  }
+  const unlockedTrophyIds = filterIds<string>(source.unlockedTrophyIds, trophyIdSet);
+  for (const master of CHALLENGE_MASTERS) {
+    if (defeatedMasterIds.includes(master.id) && !unlockedTrophyIds.includes(master.trophyId)) {
+      unlockedTrophyIds.push(master.trophyId);
+    }
+  }
+
   // Audio settings snapshot.
   const rawAudio = asRecord(source.audio);
   const audio: AudioSettingsState = {
@@ -644,6 +672,8 @@ function normalizeState(source: Record<string, unknown> | null, saveTimestamp: n
     favoriteStyles,
     autoAdapt,
     progression,
+    defeatedMasterIds,
+    unlockedTrophyIds,
     audio,
     totalPlayTime,
     lastSaved,
@@ -679,6 +709,8 @@ function toSerializedState(state: EngineState, updatedAt: number): SerializedEng
     favoriteStyles: [...state.favoriteStyles],
     autoAdapt: state.autoAdapt,
     progression: cloneProgression(state.progression),
+    defeatedMasterIds: [...state.defeatedMasterIds],
+    unlockedTrophyIds: [...state.unlockedTrophyIds],
     audio: { ...state.audio },
     totalPlayTime: state.totalPlayTime,
     lastSaved: updatedAt,

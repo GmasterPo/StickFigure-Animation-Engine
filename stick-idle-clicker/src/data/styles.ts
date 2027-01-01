@@ -382,6 +382,9 @@ const BOXING_REAR_UPPERCUT = makeStrike({
 
 // --------------------------------------------------------------- Taekwondo
 
+/** Taekwondo Perfect Counter damage multiplier (other styles use BOSS_COUNTER_DAMAGE_MULT). */
+export const TAEKWONDO_COUNTER_DAMAGE_MULT = 8;
+
 // Three-kick chain: Lead Roundhouse -> Side Kick -> Axe Kick. Each kick starts
 // from a knee chamber, pivots the planted support foot and leans the torso back.
 const ROUNDHOUSE_CHAMBER = pose({ hipX: -1.5, hipY: 0, spin: 0, torsoLean: -14, head: 0, armFront: 52, elbowFront: 148, armBack: 52, elbowBack: -168, legFront: 131.4, kneeFront: -16.9, footFront: -38.1, legBack: 24.6, kneeBack: -49.6, footBack: 21.6 });
@@ -1209,16 +1212,16 @@ export const STYLES: MartialStyle[] = [
     unlockCost: 400,
     unlockWave: 5,
     reach: 95,
-    baseInterval: 0.75,
+    baseInterval: 0.7,
     trailColor: '#06D6A0',
     trailKind: 'crescent-arc',
     trailLabel: 'Crescent kick arcs',
-    attackDamageMult: 1.3,
+    attackDamageMult: 1.5,
     armorPierce: 0,
     accent: '#06D6A0',
     passiveName: 'Knockback Cleave',
     passiveText:
-      'Strikes knock the target back 25px and deal 60% splash damage to enemies within 40px behind the target.',
+      'Strikes knock the target back 25px and deal 60% splash damage to enemies within 40px behind the target. Perfect Counters deal 8x damage instead of 5x.',
     perks: {
       yellow: 'Yellow belt: Lead Roundhouse crits deal +100% crit damage to knocked-back enemies.',
       green: 'Green belt: +15% Global Crit Damage (permanent).',

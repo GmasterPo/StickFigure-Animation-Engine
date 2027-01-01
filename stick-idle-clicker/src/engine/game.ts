@@ -11,7 +11,8 @@ import {
   isBossWave,
   type BossId,
 } from '../data/bosses';
-import { ENEMY_BY_ID, type EnemyArchetype, type EnemyId } from '../data/enemies';
+import { CHALLENGE_MASTER_BY_ID, CHALLENGE_MASTERS, isChallengeMasterUnlocked } from '../data/challengeMasters';
+import { ENEMY_BY_ID, enemyStrike, type EnemyArchetype, type EnemyAttackPattern, type EnemyId } from '../data/enemies';
 import {
   DOJO_GEMS,
   canAffordExotic,
@@ -118,6 +119,7 @@ import type {
   GameEvent,
   GamePhase,
   GameView,
+  MasterDuelSummary,
   OfflineReport,
   ParticleView,
 } from './types';
@@ -202,10 +204,14 @@ export interface MasteryInfo {
 }
 
 interface EnemyAttackState {
+  pattern: EnemyAttackPattern;
+  stepIndex: number;
   strike: StrikeDef;
   elapsed: number;
   progress: number;
   hit: boolean;
+  /** Delay before the next pattern step starts (seconds). */
+  gap: number;
 }
 
 interface EnemyState {
@@ -246,6 +252,8 @@ interface EnemyState {
   slot: number;
   /** Stage Boss id when this enemy is a boss, else null. */
   boss: BossId | null;
+  /** Challenge Master id when this enemy is a Master duel opponent, else null. */
+  masterId: number | null;
 }
 
 interface HeroState {
@@ -307,6 +315,8 @@ export class GameEngine {
   private primaryCorpse: EnemyState | null = null;
   private nextEnemyUid = 1;
   private hero: HeroState = { attack: null, tapAnim: 0, flinch: 0, counterAnim: 0, strikeIndex: 0 };
+  /** Current hero health (enemy hits deal a share of BALANCE.baseHeroHp). */
+  private heroHp: number = BALANCE.baseHeroHp;
 
   private attackCooldown = 0;
   private spawnTimer = 0.2;
@@ -336,8 +346,16 @@ export class GameEngine {
   dojoGems = 0;
   /** Active Stage Boss encounter while a boss is on the lane. */
   private bossRuntime: BossEncounter | null = null;
-  /** Auto-Farm fallback after the 30s boss timer expires. */
+  /** Auto-Farm fallback after the boss timer expires. */
   private bossFallback: { farmWave: number; bossWave: number } | null = null;
+
+  // Challenge Master progress (persisted) and active duel state (transient).
+  defeatedMasterIds = new Set<number>();
+  unlockedTrophyIds = new Set<string>();
+  /** Active Challenge Master duel, or null when none is running. */
+  private masterDuel: { masterId: number } | null = null;
+  /** Last duel result shown in the Challenge Master tab, or null. */
+  private masterSummary: MasterDuelSummary | null = null;
 
   // 5-Wave Combat Zones & style adaptation.
   /** Quick-Swap dock favorites (persisted, max 4). */
@@ -557,6 +575,26 @@ export class GameEngine {
     setEarnedDojoGems(this.dojoGems);
     this.bossRuntime = null;
     this.bossFallback = null;
+    // Challenge Master progress: defeated Master ids and earned trophies persist.
+    this.defeatedMasterIds = new Set<number>();
+    if (Array.isArray(save.defeatedMasterIds)) {
+      for (const raw of save.defeatedMasterIds) {
+        const id = Math.floor(Number(raw));
+        if (id >= 1 && id <= CHALLENGE_MASTERS.length) this.defeatedMasterIds.add(id);
+      }
+    }
+    const validTrophyIds = new Set(CHALLENGE_MASTERS.map((master) => master.trophyId));
+    this.unlockedTrophyIds = new Set<string>();
+    if (Array.isArray(save.unlockedTrophyIds)) {
+      for (const raw of save.unlockedTrophyIds) {
+        if (typeof raw === 'string' && validTrophyIds.has(raw)) this.unlockedTrophyIds.add(raw);
+      }
+    }
+    for (const master of CHALLENGE_MASTERS) {
+      if (this.defeatedMasterIds.has(master.id)) this.unlockedTrophyIds.add(master.trophyId);
+    }
+    this.masterDuel = null;
+    this.masterSummary = null;
 
     // 5-Wave Combat Zones & style adaptation (v6+). Older saves start fresh.
     this.zoneTintFrom = zoneForWave(this.wave).id;
@@ -618,6 +656,8 @@ export class GameEngine {
       favoriteStyles: [...this.favoriteStyles],
       autoAdapt: this.autoAdapt,
       progression: this.progression.serialize(),
+      defeatedMasterIds: [...this.defeatedMasterIds].sort((a, b) => a - b),
+      unlockedTrophyIds: [...this.unlockedTrophyIds],
       lastSaved: now,
       totalPlayTime: this.totalPlayTime,
       bestWave: this.bestWave,
@@ -773,6 +813,11 @@ export class GameEngine {
 
   private updateRunning(dt: number): void {
     this.scroll += BALANCE.scrollSpeed * dt;
+    // Out-of-combat recovery between waves.
+    this.heroHp = Math.min(
+      BALANCE.baseHeroHp,
+      this.heroHp + BALANCE.baseHeroHp * BALANCE.heroRunRegenPerSecond * dt,
+    );
     if (this.enemies.length === 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) this.spawnSquad();
@@ -813,12 +858,19 @@ export class GameEngine {
       this.boxingCombo = 0;
       this.boxingHitCount = 0;
     }
-    // Stage Boss: start (or resume) the encounter when the boss reaches the hero.
+    // Stage Boss / Challenge Master: start (or resume) the encounter when it reaches the hero.
     if (primary.boss) {
-      if (!this.bossRuntime || this.bossRuntime.id !== primary.boss || this.bossRuntime.wave !== this.wave) {
-        this.bossRuntime = createBossEncounter(primary.boss, this.wave);
+      const masterId = primary.masterId;
+      if (
+        !this.bossRuntime ||
+        this.bossRuntime.id !== primary.boss ||
+        this.bossRuntime.wave !== this.wave ||
+        (this.bossRuntime.masterId ?? null) !== masterId
+      ) {
+        this.bossRuntime = createBossEncounter(primary.boss, this.wave, masterId);
+        const master = masterId !== null ? CHALLENGE_MASTER_BY_ID[masterId] ?? null : null;
         this.banner = {
-          text: `STAGE BOSS · ${BOSS_BY_ID[primary.boss].name.toUpperCase()}`,
+          text: master ? `CHALLENGE MASTER · ${master.name.toUpperCase()}` : `STAGE BOSS · ${BOSS_BY_ID[primary.boss].name.toUpperCase()}`,
           time: 0,
           duration: BALANCE.waveBannerSeconds * 1.5,
         };
@@ -973,28 +1025,65 @@ export class GameEngine {
       return;
     }
 
-    // Primary enemy counter-attacks.
+    // Primary enemy attack patterns (multi-step combos selected from player combat data).
     if (attacker.stunTimer > 0) return;
     if (!attacker.attack) {
       attacker.attackCooldown -= dt;
       if (attacker.attackCooldown <= 0) {
-        const strikes = attacker.archetype.strikes;
-        const strike = strikes[Math.floor(Math.random() * strikes.length)];
-        attacker.attack = { strike, elapsed: 0, progress: 0, hit: false };
+        const pattern = this.chooseEnemyPattern(attacker);
+        attacker.attack = {
+          pattern,
+          stepIndex: 0,
+          strike: enemyStrike(attacker.archetype, pattern.steps[0].strike),
+          elapsed: 0,
+          progress: 0,
+          hit: false,
+          gap: 0,
+        };
       }
-    } else {
-      const a = attacker.attack;
-      a.elapsed += dt;
-      a.progress = Math.min(1, a.elapsed / Math.max(0.05, a.strike.duration));
-      if (!a.hit && a.progress >= a.strike.hitAt) {
-        a.hit = true;
-        this.enemyStrikeLands(attacker, a.strike);
+      return;
+    }
+    const a = attacker.attack;
+    if (a.gap > 0) {
+      // Between combo steps: hold the recovery pose, then start the next strike.
+      a.gap = Math.max(0, a.gap - dt);
+      if (a.gap <= 0) {
+        a.strike = enemyStrike(attacker.archetype, a.pattern.steps[a.stepIndex].strike);
+        a.elapsed = 0;
+        a.progress = 0;
+        a.hit = false;
       }
-      if (a.progress >= 1) {
-        attacker.attack = null;
+      return;
+    }
+    a.elapsed += dt;
+    a.progress = Math.min(1, a.elapsed / Math.max(0.05, a.strike.duration));
+    if (!a.hit && a.progress >= a.strike.hitAt) {
+      a.hit = true;
+      this.enemyStrikeLands(attacker, a.strike);
+      // A knockout clears the lane and returns to RUNNING; stop this attack loop.
+      if (this.phase !== 'COMBAT' || attacker.dying) return;
+    }
+    if (a.progress >= 1) {
+      const nextIndex = a.stepIndex + 1;
+      if (nextIndex < a.pattern.steps.length) {
+        const nextGap = Math.max(0, a.pattern.steps[nextIndex].gap ?? 0.16);
+        a.stepIndex = nextIndex;
+        if (nextGap > 0) {
+          a.gap = nextGap;
+          a.progress = 1;
+        } else {
+          a.gap = 0;
+          a.strike = enemyStrike(attacker.archetype, a.pattern.steps[nextIndex].strike);
+          a.elapsed = 0;
+          a.progress = 0;
+          a.hit = false;
+        }
+      } else {
         // Panantukan weaken slows enemy attacks: interval grows with each stack.
+        attacker.attack = null;
         attacker.attackCooldown =
           attacker.archetype.attackInterval *
+          (a.pattern.cooldownMult ?? 1) *
           (1 + attacker.weakenStackValue * attacker.weakenStacks) *
           (0.85 + Math.random() * 0.35);
       }
@@ -1064,6 +1153,17 @@ export class GameEngine {
     if (!enc || enc.id !== bossEnemy.boss) return;
     // The boss has no normal attacks: every attack is a telegraphed heavy.
     bossEnemy.attack = null;
+    // Stage Boss poise: a stun cannot refresh while active, and recovering from
+    // any stun (including a Perfect Counter stagger) grants a short immunity
+    // window so micro-stuns cannot lock the heavy attack out.
+    if (bossEnemy.stunTimer > 0) {
+      enc.wasStunned = true;
+    } else if (enc.wasStunned) {
+      enc.wasStunned = false;
+      enc.stunCooldown = enc.stunImmunity;
+    } else {
+      enc.stunCooldown = Math.max(0, enc.stunCooldown - dt);
+    }
     const stats = this.cachedStats;
     const events = tickBossEncounter(enc, dt, bossEnemy.stunTimer <= 0 && enc.heroStun <= 0);
 
@@ -1093,8 +1193,9 @@ export class GameEngine {
         enc.heroStun = 0;
         this.spawnFloat(hitX, -104, 'DODGE', 'info');
       } else {
-        this.hero.flinch = 1;
         this.spawnFloat(hitX, -104, events.earlyTap ? 'GRAZED · STUN -50%' : 'STUNNED!', 'info');
+        this.damageHero(enc.heavyDamage);
+        if (this.phase !== 'COMBAT') return;
       }
     }
 
@@ -1103,8 +1204,12 @@ export class GameEngine {
     }
   }
 
-  /** 30s ran out: the boss escapes and the lane auto-farms Wave - 1 until challenged again. */
+  /** Boss timer ran out: the boss escapes and the lane auto-farms Wave - 1 until challenged again. */
   private expireBossTimer(): void {
+    if (this.masterDuel) {
+      this.finishMasterDuelDefeat('timeout');
+      return;
+    }
     const bossWave = this.wave;
     this.bossRuntime = null;
     this.emitEvent({ type: 'bossEnd' });
@@ -1123,6 +1228,213 @@ export class GameEngine {
     this.notify();
   }
 
+  // ---------------------------------------------------- Challenge Masters
+
+  /** Player Strength: combat DPS rounded down (used by the Master unlock gate). */
+  getPlayerStrength(): number {
+    try {
+      const value = this.cachedStats.dps.toNumber();
+      if (!Number.isFinite(value)) return Number.MAX_SAFE_INTEGER;
+      return Math.max(0, Math.min(Number.MAX_SAFE_INTEGER, Math.floor(value)));
+    } catch {
+      return 0;
+    }
+  }
+
+  /** Highest wave reached (drives the Master Wave gate and UI). */
+  getHighestWave(): number {
+    return this.bestWave;
+  }
+
+  /** True when both the Wave and Strength gates of a Master are met. */
+  isMasterUnlocked(id: number): boolean {
+    const def = CHALLENGE_MASTER_BY_ID[id];
+    if (!def) return false;
+    return isChallengeMasterUnlocked(def, this.bestWave, this.getPlayerStrength());
+  }
+
+  isMasterDefeated(id: number): boolean {
+    return this.defeatedMasterIds.has(id);
+  }
+
+  isTrophyUnlocked(trophyId: string): boolean {
+    return this.unlockedTrophyIds.has(trophyId);
+  }
+
+  getDefeatedMasterIds(): number[] {
+    return [...this.defeatedMasterIds].sort((a, b) => a - b);
+  }
+
+  getUnlockedTrophyIds(): string[] {
+    return [...this.unlockedTrophyIds];
+  }
+
+  isMasterDuelActive(): boolean {
+    return this.masterDuel !== null;
+  }
+
+  /** Live state of the running Master duel for the Challenge Master tab. */
+  getActiveMasterDuel(): { masterId: number; timeLeft: number; damageDealt: Decimal; hpLeft: Decimal; hpMax: Decimal } | null {
+    if (!this.masterDuel || !this.bossRuntime) return null;
+    const def = CHALLENGE_MASTER_BY_ID[this.masterDuel.masterId];
+    if (!def) return null;
+    const enemy = this.enemies[0];
+    const hpMax = enemy ? enemy.hpMax : new Decimal(def.maxHp);
+    const hpLeft = enemy ? Decimal.max(0, enemy.hp) : hpMax;
+    return {
+      masterId: def.id,
+      timeLeft: this.bossRuntime.timeLeft,
+      damageDealt: hpMax.sub(hpLeft),
+      hpLeft,
+      hpMax,
+    };
+  }
+
+  getMasterDuelSummary(): MasterDuelSummary | null {
+    return this.masterSummary;
+  }
+
+  /** Close the duel result card and stay on the Challenge Master screen. */
+  dismissMasterDuelSummary(): void {
+    if (!this.masterSummary) return;
+    this.masterSummary = null;
+    this.notify();
+  }
+
+  /**
+   * Start a Challenge Master duel using the Stage Boss loop.
+   * The hero enters at 100% HP; the main wave does not advance and no
+   * auto-farm fallback is armed on loss.
+   */
+  startChallengeMaster(id: number): boolean {
+    const def = CHALLENGE_MASTER_BY_ID[id];
+    if (!def) return false;
+    if (this.masterDuel || this.isBossActive() || this.bossFallback) return false;
+    if (!this.isMasterUnlocked(id)) return false;
+
+    this.masterSummary = null;
+    this.heroHp = BALANCE.baseHeroHp;
+    this.enemies = [];
+    this.corpses = [];
+    this.primaryCorpse = null;
+    this.floats = [];
+    this.particles = [];
+    this.hero.attack = null;
+    this.hero.flinch = 0;
+    this.hero.counterAnim = 0;
+    this.hero.strikeIndex = 0;
+    this.bossRuntime = null;
+    this.bossFallback = null;
+    this.masterDuel = { masterId: id };
+
+    // Reuse the Ironclad Juggernaut chassis as the placeholder Master rig.
+    const enemy = this.createEnemy(BOSS_BY_ID.juggernaut.base, 0, this.wave, 'juggernaut', id);
+    enemy.hp = new Decimal(def.maxHp);
+    enemy.hpMax = new Decimal(def.maxHp);
+    enemy.distance = this.cachedStats.reach;
+    enemy.approachSpeed = enemyApproachSpeedForWave(this.wave);
+    this.enemies = [enemy];
+    this.enterCombat();
+    return true;
+  }
+
+  private finishMasterDuelVictory(enemy: EnemyState): void {
+    const def = enemy.masterId !== null ? CHALLENGE_MASTER_BY_ID[enemy.masterId] ?? null : null;
+    if (!def) return;
+    // Mark the enemy dead first so follow-up hits in the same strike cannot re-run victory.
+    enemy.dying = true;
+    enemy.hp = new Decimal(0);
+    const enc = this.bossRuntime;
+    const timeLeft = enc ? enc.timeLeft : 0;
+    const elapsed = Math.max(0, BOSS_TIMER_SECONDS - timeLeft);
+    const hpMax = enemy.hpMax;
+    const hpLeft = Decimal.max(0, enemy.hp);
+    const damageDealt = hpMax.sub(hpLeft);
+    let awarded = false;
+    if (!this.defeatedMasterIds.has(def.id)) {
+      this.defeatedMasterIds = new Set(this.defeatedMasterIds).add(def.id);
+      this.unlockedTrophyIds = new Set(this.unlockedTrophyIds).add(def.trophyId);
+      this.ownedWeapons = new Set(this.ownedWeapons).add(def.rewardWeaponId);
+      awarded = true;
+    }
+    this.masterSummary = {
+      masterId: def.id,
+      result: 'victory',
+      reason: 'defeated',
+      timeLeft,
+      elapsed,
+      damageDealt,
+      masterHpMax: hpMax,
+      rewardWeaponId: def.rewardWeaponId,
+      trophyId: def.trophyId,
+      awarded,
+      replay: !awarded,
+    };
+    this.masterDuel = null;
+    this.bossRuntime = null;
+    this.bossFallback = null;
+    this.enemies = [];
+    this.corpses = [];
+    this.primaryCorpse = null;
+    this.hero.attack = null;
+    this.hero.flinch = 0;
+    this.heroHp = BALANCE.baseHeroHp;
+    this.phase = 'RUNNING';
+    this.spawnTimer = 0.35;
+    this.emitEvent({ type: 'bossEnd' });
+    this.banner = {
+      text: awarded ? `MASTER DEFEATED · ${def.name.toUpperCase()} REWARD UNLOCKED!` : `MASTER DEFEATED · ${def.name.toUpperCase()}`,
+      time: 0,
+      duration: BALANCE.waveBannerSeconds * 1.5,
+    };
+    this.writeSaveNow(Date.now());
+    this.notify();
+  }
+
+  private finishMasterDuelDefeat(reason: 'knockout' | 'timeout'): void {
+    const def = this.masterDuel ? CHALLENGE_MASTER_BY_ID[this.masterDuel.masterId] ?? null : null;
+    if (!def) return;
+    const enc = this.bossRuntime;
+    const enemy = this.enemies[0];
+    const hpMax = enemy ? enemy.hpMax : new Decimal(def.maxHp);
+    const hpLeft = enemy ? Decimal.max(0, enemy.hp) : hpMax;
+    const damageDealt = hpMax.sub(hpLeft);
+    const timeLeft = reason === 'timeout' ? 0 : enc ? enc.timeLeft : 0;
+    const elapsed = enc ? Math.max(0, BOSS_TIMER_SECONDS - enc.timeLeft) : 0;
+    this.masterSummary = {
+      masterId: def.id,
+      result: 'defeat',
+      reason,
+      timeLeft,
+      elapsed,
+      damageDealt,
+      masterHpMax: hpMax,
+      rewardWeaponId: def.rewardWeaponId,
+      trophyId: def.trophyId,
+      awarded: false,
+      replay: false,
+    };
+    this.masterDuel = null;
+    this.bossRuntime = null;
+    // A duel loss never triggers main-wave auto-farm.
+    this.bossFallback = null;
+    this.enemies = [];
+    this.corpses = [];
+    this.primaryCorpse = null;
+    this.hero.attack = null;
+    this.hero.flinch = 0;
+    this.heroHp = BALANCE.baseHeroHp;
+    this.phase = 'RUNNING';
+    this.spawnTimer = 0.35;
+    this.emitEvent({ type: 'bossEnd' });
+    this.banner = {
+      text: reason === 'timeout' ? 'MASTER TRIAL FAILED · TIME UP' : 'MASTER TRIAL FAILED · K.O.',
+      time: 0,
+      duration: BALANCE.waveBannerSeconds * 1.5,
+    };
+    this.notify();
+  }
+
   /** Auto-Farm state for the "Challenge Boss" button (`null` when no fallback is active). */
   getBossFarm(): { farmWave: number; bossWave: number; challengeAvailable: boolean } | null {
     return this.bossFallback
@@ -1135,7 +1447,7 @@ export class GameEngine {
     return this.enemies.some((enemy) => enemy.boss !== null);
   }
 
-  /** Leave Auto-Farm and challenge the Stage Boss again with a fresh 30s timer. */
+  /** Leave Auto-Farm and challenge the Stage Boss again with a fresh timer. */
   challengeBoss(): boolean {
     if (!this.bossFallback) return false;
     const bossWave = this.bossFallback.bossWave;
@@ -1161,6 +1473,11 @@ export class GameEngine {
   }
 
   private finishWave(): void {
+    // Clearing a wave heals a share of hero HP.
+    this.heroHp = Math.min(
+      BALANCE.baseHeroHp,
+      this.heroHp + BALANCE.baseHeroHp * BALANCE.heroWaveHealFraction,
+    );
     this.enemies = [];
     this.hero.attack = null;
     this.tornadoPending = false;
@@ -1346,7 +1663,13 @@ export class GameEngine {
     this.primaryCorpse = null;
   }
 
-  private createEnemy(id: EnemyId, slot: number, wave: number = this.wave, bossId: BossId | null = null): EnemyState {
+  private createEnemy(
+    id: EnemyId,
+    slot: number,
+    wave: number = this.wave,
+    bossId: BossId | null = null,
+    masterId: number | null = null,
+  ): EnemyState {
     const archetype = bossId ? ENEMY_BY_ID[BOSS_BY_ID[bossId].base] : ENEMY_BY_ID[id];
     const hpMax = bossId
       ? bossHpForWave(wave)
@@ -1388,6 +1711,7 @@ export class GameEngine {
       charging: bossId === null && archetype.chargeMult !== undefined,
       slot,
       boss: bossId,
+      masterId,
     };
   }
 
@@ -1462,7 +1786,7 @@ export class GameEngine {
         // A boss telegraph tap is also a manual canvas tap for the Tap-to-Assist quest.
         this.applyProgression(this.progression.onTapAssist());
         if (outcome.result === 'perfect') {
-          // Perfect Counter: 60ms hit-stop, screen shake, 5x guaranteed crit, cancels the attack.
+          // Perfect Counter: 60ms hit-stop, screen shake, style counter multiplier as a guaranteed crit, cancels the attack.
           this.hero.attack = null;
           this.hero.flinch = 0;
           this.hero.counterAnim = COUNTER_ANIM_DURATION;
@@ -1779,16 +2103,20 @@ export class GameEngine {
       return;
     }
 
-    this.hero.flinch = 1;
     this.shake = Math.min(1, this.shake + 0.18);
     this.spawnSparks(hitX, hitY, 4, '#f87171', 90);
 
-    // Twin Tonfas + Muay Thai: reflect 25% of the melee damage taken back to the attacker.
-    // The hero has no HP pool, so the taken hit is nominal: 12% of the attacker's max HP
-    // (18% for heavy strikes).
+    // Panantukan weaken reduces the attacker's damage per stack (down to 25%).
+    const weakenMult = Math.max(WEAKEN_MIN_MULT, 1 - enemy.weakenStackValue * enemy.weakenStacks);
+    // Enemy hit damage is a share of hero max HP, scaled by the strike's own
+    // damage data, the heavy flag and weaken. Parry/evasion already avoided the hit above.
+    const heavyMult = strike.heavy ? BALANCE.enemyHeavyHitMult : 1;
+    const damage = BALANCE.baseHeroHp * BALANCE.enemyHitFraction * strike.damageMult * heavyMult * weakenMult;
+    this.damageHero(damage);
+
+    // Twin Tonfas + Muay Thai: reflect 25% of a nominal melee hit based on the
+    // attacker's max HP (12%, 18% for heavy strikes) back to the attacker.
     if (stats.synergy !== null && stats.weapon.id === 'tonfas' && !enemy.dying) {
-      // Panantukan weaken reduces the attacker's damage per stack (down to 25%).
-      const weakenMult = Math.max(WEAKEN_MIN_MULT, 1 - enemy.weakenStackValue * enemy.weakenStacks);
       const nominal = enemy.hpMax
         .mul(TONFA_HIT_FRACTION)
         .mul(strike.heavy ? 1.5 : 1)
@@ -1797,6 +2125,82 @@ export class GameEngine {
       this.spawnFloat(Math.max(14, enemy.distance - 4), -92, 'REFLECT', 'reflect');
       this.applyDamage(enemy, reflected, { kind: 'reflect', passive: true });
     }
+  }
+
+  /**
+   * Pick the next attack pattern from the archetype's list using the hero's
+   * relevant combat data: high parry/evasion favors multi-hit combos, low hero
+   * HP favors finishers, and a slow or mid-strike hero favors fast patterns.
+   */
+  private chooseEnemyPattern(enemy: EnemyState): EnemyAttackPattern {
+    const patterns = enemy.archetype.patterns;
+    if (patterns.length <= 1) return patterns[0];
+    const stats = this.cachedStats;
+    const avoidance = stats.parryChance + stats.evasionChance;
+    const hpRatio = this.heroHp / Math.max(1, BALANCE.baseHeroHp);
+    const heroCommitted = this.hero.attack !== null;
+    const slowHero = this.effectiveInterval() >= 0.7 || heroCommitted;
+    const scored = patterns.map((pattern) => {
+      let weight = pattern.weight;
+      const tags = pattern.tags ?? [];
+      if (avoidance >= 0.35 && tags.includes('combo')) weight *= 2;
+      if (hpRatio <= 0.4 && tags.includes('finisher')) weight *= 2;
+      if (slowHero && tags.includes('fast')) weight *= 1.6;
+      return { pattern, weight };
+    });
+    const total = scored.reduce((sum, item) => sum + item.weight, 0);
+    let roll = Math.random() * total;
+    for (const item of scored) {
+      roll -= item.weight;
+      if (roll <= 0) return item.pattern;
+    }
+    return scored[scored.length - 1].pattern;
+  }
+
+  /** Apply enemy hit damage to the hero's HP pool (flinch, number and knockout). */
+  private damageHero(rawDamage: number): void {
+    if (this.phase !== 'COMBAT' || rawDamage <= 0) return;
+    const damage = Math.max(1, Math.round(rawDamage));
+    this.heroHp = Math.max(0, this.heroHp - damage);
+    this.hero.flinch = 1;
+    this.spawnFloat(16, -108, `-${damage}`, 'hurt');
+    this.spawnSparks(0, -58, 5, '#fb7185', 120);
+    if (this.heroHp <= 0) this.knockoutHero();
+  }
+
+  /** Hero HP reached 0: heal up, clear the lane and retry the wave (or auto-farm after a boss KO). */
+  private knockoutHero(): void {
+    if (this.masterDuel) {
+      this.finishMasterDuelDefeat('knockout');
+      return;
+    }
+    const hadBoss = this.bossRuntime !== null || this.isBossActive();
+    this.heroHp = BALANCE.baseHeroHp;
+    this.enemies = [];
+    this.corpses = [];
+    this.primaryCorpse = null;
+    this.hero.attack = null;
+    this.hero.flinch = 1;
+    this.tornadoPending = false;
+    this.counterBurstLeft = 0;
+    this.bossRuntime = null;
+    this.phase = 'RUNNING';
+    this.spawnTimer = 0.8;
+    this.shake = Math.min(1, this.shake + 0.5);
+    if (hadBoss) {
+      // A Stage Boss knockout drops the lane into Auto-Farm on the previous wave
+      // so an AFK hero never loops on a boss it cannot counter.
+      this.emitEvent({ type: 'bossEnd' });
+      this.bossFallback = { farmWave: autoFarmWaveFor(this.wave), bossWave: this.wave };
+      this.banner = {
+        text: `K.O. · AUTO-FARM WAVE ${this.bossFallback.farmWave}`,
+        time: 0,
+        duration: BALANCE.waveBannerSeconds * 1.5,
+      };
+    } else {
+      this.banner = { text: `K.O. · WAVE ${this.wave} RETRY`, time: 0, duration: BALANCE.waveBannerSeconds };
+    }
+    this.notify();
   }
 
   private fireCounterHit(): void {
@@ -1833,7 +2237,8 @@ export class GameEngine {
     if (advantage) damage = damage.mul(ADVANTAGE_DAMAGE_MULT);
     // Enemy Adaptation: -20% hero damage after more than 10 consecutive waves on one style.
     if (this.isAdapted()) damage = damage.mul(ADAPT_DAMAGE_MULT);
-    const bossArch = enemy.boss ? BOSS_BY_ID[enemy.boss] : null;
+    // Challenge Masters use the Juggernaut chassis for visuals only, not its armor.
+    const bossArch = enemy.masterId === null && enemy.boss ? BOSS_BY_ID[enemy.boss] : null;
     // Crimson Grandmaster: the Chi Reflection Aura halves passive auto-attack damage.
     if (enemy.boss === 'crimson' && this.bossRuntime && this.bossRuntime.auraLeft > 0 && opts.kind === 'auto') {
       damage = damage.mul(BOSS_AURA_AUTO_MULT);
@@ -1897,9 +2302,18 @@ export class GameEngine {
       this.shake = Math.min(1, this.shake + (isCrit ? 0.55 : 0.28));
     }
     if (opts.stun) {
-      enemy.stunTimer = opts.stunSeconds ?? HOOK_STUN;
-      enemy.attack = null;
-      this.spawnFloat(enemy.distance, -88, 'STUN', 'info');
+      // Stage Boss poise: ignore stuns while stunned, during the post-stun
+      // immunity window, or during a heavy telegraph. Normal enemies are unchanged.
+      const bossLocked =
+        enemy.boss !== null &&
+        (enemy.stunTimer > 0 ||
+          (this.bossRuntime !== null &&
+            (this.bossRuntime.stunCooldown > 0 || this.bossRuntime.telegraphElapsed !== null)));
+      if (!bossLocked) {
+        enemy.stunTimer = opts.stunSeconds ?? HOOK_STUN;
+        enemy.attack = null;
+        this.spawnFloat(enemy.distance, -88, 'STUN', 'info');
+      }
     }
 
     if (enemy.hp.lte(0)) this.defeatEnemy(enemy, Boolean(opts.counterKill));
@@ -1908,6 +2322,10 @@ export class GameEngine {
 
   private defeatEnemy(enemy: EnemyState, counterKill: boolean): void {
     if (enemy.dying) return;
+    if (enemy.masterId !== null) {
+      this.finishMasterDuelVictory(enemy);
+      return;
+    }
     const bossId = enemy.boss;
     // Stage Boss: 5x standard Gold (exponential per boss tier, x archetype bonus).
     let drop = bossId
@@ -2198,6 +2616,8 @@ export class GameEngine {
     const weapon = WEAPON_BY_ID[id];
     if (!weapon) return false;
     if (weapon.exotic) return this.unlockExoticWeapon(id);
+    // Challenge weapons can only be earned by defeating their Master.
+    if (weapon.challenge) return this.ownedWeapons.has(id) ? this.equipWeapon(id) : false;
     if (this.ownedWeapons.has(id)) return this.equipWeapon(id);
     // Free when the stage milestone has been reached.
     if (Number.isFinite(weapon.unlockWave) && this.wave >= weapon.unlockWave) {
@@ -2267,6 +2687,7 @@ export class GameEngine {
       return Object.values(WEAPON_BY_ID).some(
         (weapon) =>
           !weapon.exotic &&
+          !weapon.challenge &&
           !this.ownedWeapons.has(weapon.id) &&
           !(Number.isFinite(weapon.unlockWave) && this.wave >= weapon.unlockWave) &&
           this.gold.gte(weapon.cost),
@@ -2351,6 +2772,7 @@ export class GameEngine {
     this.floats = [];
     this.particles = [];
     this.hero = { attack: null, tapAnim: 0, flinch: 0, counterAnim: 0, strikeIndex: 0 };
+    this.heroHp = BALANCE.baseHeroHp;
     this.boxingCombo = 0;
     this.comboUid = 0;
     this.boxingHitCount = 0;
@@ -2360,6 +2782,8 @@ export class GameEngine {
     const hadBoss = this.bossRuntime !== null || this.bossFallback !== null || this.isBossActive();
     this.bossRuntime = null;
     this.bossFallback = null;
+    this.masterDuel = null;
+    this.masterSummary = null;
     if (hadBoss) this.emitEvent({ type: 'bossEnd' });
     this.styleStreak = 0;
     this.styleStreakStyle = 'boxing';
@@ -2533,12 +2957,13 @@ export class GameEngine {
 
   private toEnemyView(enemy: EnemyState): EnemyView {
     const bossArch = enemy.boss ? BOSS_BY_ID[enemy.boss] : null;
+    const masterDef = enemy.masterId !== null ? CHALLENGE_MASTER_BY_ID[enemy.masterId] ?? null : null;
     return {
       uid: enemy.uid,
       archetype: enemy.archetype.id,
-      name: bossArch ? bossArch.name : enemy.archetype.name,
+      name: masterDef ? masterDef.name : bossArch ? bossArch.name : enemy.archetype.name,
       emblem: bossArch ? bossArch.emblem : enemy.archetype.emblem,
-      badge: bossArch ? bossArch.badge : enemy.archetype.badge,
+      badge: masterDef ? masterDef.visualPreset.tint : bossArch ? bossArch.badge : enemy.archetype.badge,
       hp: enemy.hp,
       hpMax: enemy.hpMax,
       distance: enemy.distance + enemy.recoil,
@@ -2567,13 +2992,14 @@ export class GameEngine {
     const bossEnemy = this.enemies.find((e) => e.boss !== null) ?? null;
     const bossArch = bossEnemy && bossEnemy.boss ? BOSS_BY_ID[bossEnemy.boss] : null;
     const enc = this.bossRuntime;
+    const masterDef = enc && enc.masterId !== null ? CHALLENGE_MASTER_BY_ID[enc.masterId] ?? null : null;
     const boss: BossView | null =
       bossEnemy && bossArch
         ? {
             id: bossArch.id,
-            name: bossArch.name,
-            title: bossArch.title,
-            heavyName: bossArch.heavyName,
+            name: masterDef ? masterDef.name : bossArch.name,
+            title: masterDef ? masterDef.title : bossArch.title,
+            heavyName: masterDef ? `${masterDef.title} Heavy` : bossArch.heavyName,
             hp: bossEnemy.hp,
             hpMax: bossEnemy.hpMax,
             timeLeft: enc ? enc.timeLeft : BOSS_TIMER_SECONDS,
@@ -2609,6 +3035,8 @@ export class GameEngine {
         counterDuration: COUNTER_ANIM_DURATION,
         freshStance: this.freshStanceTimer,
         freshStanceDuration: FRESH_STANCE_SECONDS,
+        hp: this.heroHp,
+        hpMax: BALANCE.baseHeroHp,
       },
       enemies,
       corpses,

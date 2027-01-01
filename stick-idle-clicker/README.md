@@ -6,7 +6,8 @@ packaged for Android with Capacitor. Mobile portrait first.
 - **Top 40%** — HTML5 Canvas combat lane: fixed hero at ~30% from the left, three
   parallax layers, enemies sliding in from the right. Scrolling stops in `COMBAT`.
 - **Bottom 60%** — thumb-friendly idle panel with Gold / Wave / DPS on top and
-  **Upgrades**, **Styles** and **Weapons** tabs.
+  a main menu: **Upgrades** (sub menu with **Upgrades**, **Styles**, **Weapons**
+  and **Dojo**), **Challenge Master** and **Settings** tabs.
 - **Procedural rig** — every stick figure is drawn from joint coordinates
   (head, neck, shoulders, elbows, hands, hips, knees, feet). No sprite sheets are
   used at runtime.
@@ -70,7 +71,8 @@ src/
    keeps the style's keyframe strikes). Signature body attacks keep their body
    pose while the weapon keyframes drive the arms, with a coloured motion trail
    during IMPACT;
-   the lead enemy throws telegraphed attacks that can be evaded or parried.
+   the lead enemy runs multi-step attack patterns selected from the hero's combat data;
+   landed hits reduce the hero HP bar and can be evaded or parried.
 3. `DYING`: when the lead enemy reaches 0 HP it is launched off the right edge
    with knockback physics while the rest of the squad keeps approaching. When the
    corpse leaves, the next enemy steps up (retriggering "engage" effects); when no
@@ -79,6 +81,29 @@ src/
    own cooldown, independent from the auto-attack timer.
 5. Crits and heavy hits trigger a 30 ms hit-stop and screen shake; damage, splash,
    bleed, parry, stun and gold numbers float up as text.
+
+## Player health & enemy attack patterns
+
+- **Player health bar:** the hero has a 100 HP pool (`BALANCE.baseHeroHp`) drawn
+  above the hero on the canvas with the current `HP x/100` value. Enemy hits
+  flash the bar red and float a red damage number. Clearing a wave restores 15%
+  HP (boss auto-farm loops included) and walking between waves regenerates 2%
+  HP per second. At 0 HP the hero is knocked out: the lane clears, the current
+  wave restarts after a short delay, and HP resets to full. Hero HP is run state,
+  so no save schema change is needed and old saves keep working.
+- **Enemy attack patterns** (`src/data/enemies.ts` `patterns`): every archetype
+  has several multi-step patterns built from its strikes (single strikes, fast
+  jabs, double/triple combos, heavy finishers) with per-step gaps and cooldown
+  multipliers. Pattern selection reads the hero's relevant combat data: high
+  parry + evasion chance favors `combo` patterns, hero HP at or below 40%
+  favors `finisher` patterns, and a slow effective attack interval or a hero
+  mid-strike favors `fast` patterns.
+- **Enemy hit damage:** each landed strike deals a share of hero max HP
+  (`BALANCE.enemyHitFraction` 9% × strike `damageMult`, ×1.6 when the strike
+  is `heavy`, reduced by Panantukan weaken stacks down to 25%). Stage Boss
+  telegraphed heavies deal 40% hero max HP. Wing Chun parry, global evasion,
+  Ditangquan tumble evade, Twin Tonfas reflect and Panantukan weaken all apply
+  to these hits.
 
 ## Economy
 
@@ -251,13 +276,14 @@ procedural weapon preview, stats, synergy and unlock button.
 
 Every 10th wave is a **Stage Boss** stage. Normal enemy spawns pause and one boss
 slides in at 1.75x scale with thicker strokes and flowing headband trails. A
-Boss Health Bar and a 30-second countdown timer sit across the top of the
+Boss Health Bar and a 35-second countdown timer sit across the top of the
 combat canvas (`src/canvas/renderer.ts`, data in `src/data/bosses.ts`).
 
-- **Auto-Farm fallback:** if the 30-second timer runs out, the boss escapes and
-the lane farms `Wave - 1` in an auto-loop. A glowing **Challenge Boss** button
-appears in the Combat Viewport (`src/components/CombatViewport.tsx`) to retry
-with a fresh timer, so idle players never get soft-locked.
+- **Auto-Farm fallback:** if the 35-second timer runs out or the hero is knocked
+out by the Stage Boss, the boss escapes and the lane farms `Wave - 1` in an
+auto-loop. A glowing **Challenge Boss** button appears in the Combat Viewport
+(`src/components/CombatViewport.tsx`) to retry with a fresh timer, so idle
+players never get soft-locked.
 - **Boss rewards:** 5x standard Gold, 3x Style XP and a 25% chance to drop
 Dojo Gems. Gems are credited to `DOJO_GEMS` in `src/data/monetization.ts` and
 saved in `SaveData.dojoGems` (save v5).
@@ -266,14 +292,42 @@ It freezes in an exaggerated pose, shows a flashing `!`, and a shrinking target
 ring converges onto the fixed Gold Counter Zone around the hero.
   - **Perfect Counter (0.35s window):** tap the canvas while the rings overlap.
     The attack is cancelled, the hero gets a 60ms hit-stop and screen shake,
-    `PERFECT COUNTER!` floats up, and the boss takes a 5x guaranteed critical hit.
+    `PERFECT COUNTER!` floats up, and the boss takes a 5x guaranteed critical hit
+    (Taekwondo deals 8x).
   - **Early tap:** tapping before the window does not counter, but halves the
     incoming stun (0.75s instead of 1.5s). A missed window stuns the hero for 1.5s.
+- **Boss poise:** a Stage Boss cannot be re-stunned while a stun is active, is
+  immune to stuns for 4.5s after recovering from a stun (`BOSS_STUN_IMMUNITY_SECONDS`),
+  and cannot be stunned during a heavy telegraph. Normal enemies keep their
+  normal stun rules.
 - **Archetype cycle:** Wave 10 Ironclad Juggernaut (70% armor, Earth-Shatter
 Slam), Wave 20 Phantom Blade Master (+50% damage from counters and parries,
 Iaido Quick-Draw), Wave 30 Crimson Grandmaster (3s Chi Reflection Aura that
 halves auto-attack damage until a Perfect Counter shatters it), then repeats.
 HP and rewards grow exponentially per boss tier in `src/engine/boss.ts`.
+
+## Challenge Masters (15 Trials)
+
+`src/data/challengeMasters.ts` holds a 15-entry `CHALLENGE_MASTERS` config
+(`id` 1..15, placeholder `Master 01`–`Master 15`, titles `Trial I`–`Trial XV`,
+`styleId`, `visualPreset`, nullable `customHookId`). Every entry defines:
+
+- **Unlock gates:** `requiredWave` (10, 20, … 150) and `requiredStrength`
+  (player Strength = floor of combat DPS, set near 55% of the DPS needed to
+  beat the Master inside the timer). The Challenge Master tab shows both
+  progress gates on every card.
+- **Duel stats:** `maxHp`, `baseDamage`, `heavyDamage` (45 HP on Master 1,
+  scaling steeply), `attackInterval` and `stunPoise` (stun immunity seconds).
+- **Rewards:** `rewardWeaponId` (`master_weapon_01` … `master_weapon_15`) and
+  `trophyId` (`master_trophy_01` … `master_trophy_15`), mapped 1-to-1.
+
+Challenge duels reuse the Stage Boss loop (35s timer, telegraphed heavies,
+Perfect Counters, stun poise). The hero enters at 100% HP; a knockout or timeout
+shows a defeat summary with damage dealt vs. Master HP and returns to the
+Challenge Master screen without main-wave auto-farm. A victory shows a reward
+banner with the weapon stats and trophy; replays award nothing twice.
+`defeatedMasterIds` and `unlockedTrophyIds` persist in the local save, and the
+Trophy Shelf shows all 15 slots (silhouetted until earned).
 
 ## 5-Wave Combat Zones & Quick-Swap
 

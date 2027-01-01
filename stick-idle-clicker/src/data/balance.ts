@@ -2,17 +2,31 @@
 export const BALANCE = {
   // Hero base combat stats (before upgrades, style, weapon and mastery).
   baseDamage: 10,
-  /** Multiplier applied to attack interval per Attack Speed level (0.94^n). */
-  speedUpgradeMult: 0.94,
+  /** Multiplier applied to attack interval per Attack Speed level (0.95^n). */
+  speedUpgradeMult: 0.95,
   /** Fastest possible auto-attack interval in seconds. */
   minInterval: 0.04,
   baseCritChance: 0.05,
   maxCritChance: 0.75,
   baseCritDamage: 1.5,
 
+  // Hero health and enemy attacks. Enemy hit damage is a share of hero max HP,
+  // scaled by the strike's own damage data, heavy strikes and Panantukan weaken.
+  baseHeroHp: 100,
+  /** Fraction of hero max HP restored after clearing a wave. */
+  heroWaveHealFraction: 0.15,
+  /** Fraction of hero max HP regenerated per second while walking between waves. */
+  heroRunRegenPerSecond: 0.02,
+  /** Base enemy hit damage as a fraction of hero max HP. */
+  enemyHitFraction: 0.09,
+  /** Extra hit-damage multiplier for heavy enemy strikes. */
+  enemyHeavyHitMult: 1.6,
+  /** Stage Boss telegraphed heavy hit as a fraction of hero max HP (40 HP). */
+  bossHeavyHitFraction: 0.4,
+
   // Enemy scaling per wave.
   baseEnemyHp: 25,
-  enemyHpGrowth: 1.15,
+  enemyHpGrowth: 1.18,
   baseGold: 6,
   goldGrowth: 1.12,
 

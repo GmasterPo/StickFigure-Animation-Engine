@@ -74,7 +74,7 @@ function makeWeaponStrike(input: WeaponStrikeInput): WeaponStrikeDef {
  * Bare Fists has no separate weapon, so it keeps the active style's strike
  * keyframes. Every other weapon overrides the attack with its own sequences.
  */
-export const WEAPON_STRIKES: Record<WeaponId, WeaponStrikeDef[]> = {
+const BASE_WEAPON_STRIKES: Record<string, WeaponStrikeDef[]> = {
   fists: [],
   brass: [
     makeWeaponStrike({
@@ -264,6 +264,42 @@ export const WEAPON_STRIKES: Record<WeaponId, WeaponStrikeDef[]> = {
     }),
   ],
 };
+
+// Challenge Master reward weapons reuse placeholder strike sets by draw kind.
+const CHALLENGE_STRIKE_KINDS = [
+  'blade',
+  'staff',
+  'nunchucks',
+  'tonfas',
+  'takoba',
+  'pudao',
+  'urumi',
+  'canne',
+  'meteorhammer',
+  'karambit',
+  'brass',
+  'blade',
+  'staff',
+  'tonfas',
+  'pudao',
+];
+
+const CHALLENGE_STRIKE_KEY: Record<string, string> = {
+  blade: 'katana',
+  staff: 'bo',
+};
+
+const masterStrikes: Record<string, WeaponStrikeDef[]> = {};
+CHALLENGE_STRIKE_KINDS.forEach((kind, index) => {
+  const pad = String(index + 1).padStart(2, '0');
+  const key = CHALLENGE_STRIKE_KEY[kind] ?? kind;
+  masterStrikes[`master_weapon_${pad}`] = BASE_WEAPON_STRIKES[key] ?? BASE_WEAPON_STRIKES.fists;
+});
+
+export const WEAPON_STRIKES: Record<WeaponId, WeaponStrikeDef[]> = {
+  ...BASE_WEAPON_STRIKES,
+  ...masterStrikes,
+} as Record<WeaponId, WeaponStrikeDef[]>;
 
 /** Pick the weapon strike for a combo step, or null when the style strikes should play (Bare Fists). */
 export function weaponStrikeFor(weaponId: WeaponId, strikeIndex: number): WeaponStrikeDef | null {

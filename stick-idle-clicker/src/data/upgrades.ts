@@ -13,8 +13,8 @@ export interface UpgradeDef {
 
 /** Effect per level. */
 export const UPGRADE_EFFECTS = {
-  powerMult: 1.22,
-  speedMult: 0.94,
+  powerMult: 1.18,
+  speedMult: 0.95,
   critChanceAdd: 0.015,
   critDamageAdd: 0.1,
   goldMultBase: 1.2,
@@ -24,7 +24,7 @@ export const UPGRADES: UpgradeDef[] = [
   {
     id: 'power',
     name: 'Attack Power',
-    description: '+22% base strike damage per level.',
+    description: '+18% base strike damage per level.',
     baseCost: 12,
     growthRate: 1.24,
     maxLevel: Infinity,
@@ -33,7 +33,7 @@ export const UPGRADES: UpgradeDef[] = [
   {
     id: 'speed',
     name: 'Attack Speed',
-    description: '6% faster auto-attacks per level. Minimum interval is 0.04s.',
+    description: '5% faster auto-attacks per level. Minimum interval is 0.04s.',
     baseCost: 20,
     growthRate: 1.3,
     maxLevel: 30,
