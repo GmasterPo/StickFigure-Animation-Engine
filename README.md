@@ -11,6 +11,11 @@ libraries (Combat, Movement, Physics) all run on this engine and share its rig, 
 - **6 demo clips** baked from the procedural generators, with JSON, SVG, PNG atlases and a searchable manifest.
 - **MIT licensed**, original motion — no third-party assets.
 
+## Download
+
+- [Latest Android debug APK](https://github.com/GmasterPo/StickFigure-Animation-Engine/releases/download/android-debug-latest/app-debug.apk) — newest Shadow Stick debug build from `main`
+- [Releases page](https://github.com/GmasterPo/StickFigure-Animation-Engine/releases) — all builds and assets
+
 ## Quick start
 
 ```bash
