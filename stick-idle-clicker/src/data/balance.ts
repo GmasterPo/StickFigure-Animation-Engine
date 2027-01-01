@@ -2,8 +2,8 @@
 export const BALANCE = {
   // Hero base combat stats (before upgrades, style, weapon and mastery).
   baseDamage: 10,
-  /** Multiplier applied to attack interval per Attack Speed level (0.94^n). */
-  speedUpgradeMult: 0.94,
+  /** Multiplier applied to attack interval per Attack Speed level (0.95^n). */
+  speedUpgradeMult: 0.95,
   /** Fastest possible auto-attack interval in seconds. */
   minInterval: 0.04,
   baseCritChance: 0.05,
@@ -26,7 +26,7 @@ export const BALANCE = {
 
   // Enemy scaling per wave.
   baseEnemyHp: 25,
-  enemyHpGrowth: 1.15,
+  enemyHpGrowth: 1.18,
   baseGold: 6,
   goldGrowth: 1.12,
 
