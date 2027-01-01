@@ -1981,6 +1981,266 @@ button {
   color: #e0f2fe;
 }
 
+/* Challenge Masters: summary, Trophy Shelf and Master cards */
+
+.master-summary.master-victory {
+  border-color: rgba(250, 204, 21, 0.45);
+  background: linear-gradient(180deg, rgba(66, 48, 10, 0.55), #0e1626);
+}
+
+.master-summary.master-defeat {
+  border-color: rgba(248, 113, 113, 0.45);
+  background: linear-gradient(180deg, rgba(69, 16, 16, 0.5), #0e1626);
+}
+
+.master-reward-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 12px;
+  border: 1px solid rgba(250, 204, 21, 0.3);
+  background: rgba(250, 204, 21, 0.07);
+}
+
+.master-reward-line {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.master-reward-line strong {
+  font-size: 12px;
+  color: #fef3c7;
+}
+
+.trophy-grid {
+  display: grid;
+  grid-template-columns: repeat(15, minmax(0, 1fr));
+  gap: 4px;
+}
+
+.trophy-slot {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  padding: 4px 0;
+  border-radius: 8px;
+  border: 1px solid rgba(148, 178, 230, 0.18);
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.trophy-slot .trophy-icon {
+  font-size: 13px;
+  line-height: 1;
+}
+
+.trophy-slot .trophy-label {
+  font-size: 7.5px;
+  font-weight: 800;
+  color: var(--muted);
+}
+
+.trophy-slot.silhouette {
+  opacity: 0.38;
+  filter: grayscale(1);
+}
+
+.trophy-slot.earned {
+  border-color: rgba(250, 204, 21, 0.5);
+  background: rgba(250, 204, 21, 0.12);
+}
+
+.trophy-slot.earned .trophy-label {
+  color: #fde68a;
+}
+
+.master-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 440px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.master-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: 13px;
+  border: 1px solid color-mix(in srgb, var(--master-tint, #64748b) 45%, transparent);
+  background: linear-gradient(180deg, rgba(18, 28, 47, 0.92), rgba(14, 22, 38, 0.92));
+}
+
+.master-card.locked {
+  opacity: 0.72;
+}
+
+.master-card.defeated {
+  border-color: rgba(250, 204, 21, 0.45);
+}
+
+.master-card.active {
+  box-shadow: 0 0 0 1px var(--master-accent, #fde68a), 0 0 14px rgba(250, 204, 21, 0.2);
+}
+
+.master-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.master-card-title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.master-name {
+  font-size: 13px;
+  font-weight: 900;
+  color: #f1f5ff;
+}
+
+.master-title {
+  font-size: 10.5px;
+  font-weight: 800;
+  color: var(--master-accent, #fde68a);
+}
+
+.master-style {
+  font-size: 10px;
+  color: var(--muted);
+}
+
+.master-card-tags {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.master-difficulty {
+  font-size: 9.5px;
+  color: #facc15;
+  letter-spacing: 0.04em;
+}
+
+.master-pill {
+  padding: 2px 6px;
+  border-radius: 999px;
+  font-size: 8.5px;
+  font-weight: 900;
+  letter-spacing: 0.06em;
+}
+
+.master-pill.ready {
+  background: rgba(52, 211, 153, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.5);
+  color: #a7f3d0;
+}
+
+.master-pill.defeated {
+  background: rgba(250, 204, 21, 0.16);
+  border: 1px solid rgba(250, 204, 21, 0.5);
+  color: #fde68a;
+}
+
+.master-pill.locked {
+  background: rgba(148, 163, 184, 0.12);
+  border: 1px solid rgba(148, 163, 184, 0.3);
+  color: var(--muted);
+}
+
+.master-gates {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.master-gate {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 9.5px;
+  font-weight: 700;
+  border: 1px solid rgba(248, 113, 113, 0.35);
+  background: rgba(248, 113, 113, 0.08);
+  color: #fecaca;
+}
+
+.master-gate.met {
+  border-color: rgba(52, 211, 153, 0.45);
+  background: rgba(52, 211, 153, 0.12);
+  color: #a7f3d0;
+}
+
+.master-stats {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  margin: 0;
+}
+
+.master-stats div {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.master-stats dt {
+  font-size: 8px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.master-stats dd {
+  margin: 0;
+  font-size: 10px;
+  font-weight: 700;
+  color: #e2e8f0;
+}
+
+.master-reward-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 10px;
+  background: rgba(250, 204, 21, 0.06);
+  border: 1px solid rgba(250, 204, 21, 0.22);
+  font-size: 9.5px;
+  color: var(--muted);
+}
+
+.master-reward-weapon {
+  color: #fde68a;
+}
+
+.master-challenge-btn {
+  padding: 8px 12px;
+  font-size: 11.5px;
+}
+
+.master-challenge-btn:disabled {
+  opacity: 0.55;
+  cursor: not-allowed;
+}
+
+.challenge-weapon-card {
+  opacity: 0.85;
+}
+
 /* ------------------------------------------- audio: now playing & settings */
 
 .audio-bar {

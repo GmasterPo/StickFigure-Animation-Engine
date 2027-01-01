@@ -69,6 +69,9 @@ export interface SaveData {
    * `null` on older saves; saveManager/ProgressionTracker seed it from the legacy fields on load.
    */
   progression: ProgressionSaveData | null;
+  /** Challenge Master ids defeated (1..15) and trophy ids earned. */
+  defeatedMasterIds: number[];
+  unlockedTrophyIds: string[];
   /** Unix time in milliseconds of the last save. */
   lastSaved: number;
   totalPlayTime: number;
@@ -115,6 +118,8 @@ function stateToSaveData(state: EngineState): SaveData {
     favoriteStyles: [...state.favoriteStyles],
     autoAdapt: state.autoAdapt,
     progression: state.progression,
+    defeatedMasterIds: [...state.defeatedMasterIds],
+    unlockedTrophyIds: [...state.unlockedTrophyIds],
     lastSaved: state.lastSaved,
     totalPlayTime: state.totalPlayTime,
     bestWave: state.bestWave,

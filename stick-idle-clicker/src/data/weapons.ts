@@ -13,7 +13,23 @@ export type WeaponId =
   | 'pudao'
   | 'canne'
   | 'meteorhammer'
-  | 'karambit';
+  | 'karambit'
+  // Challenge Master reward weapons (locked until their Master is defeated).
+  | 'master_weapon_01'
+  | 'master_weapon_02'
+  | 'master_weapon_03'
+  | 'master_weapon_04'
+  | 'master_weapon_05'
+  | 'master_weapon_06'
+  | 'master_weapon_07'
+  | 'master_weapon_08'
+  | 'master_weapon_09'
+  | 'master_weapon_10'
+  | 'master_weapon_11'
+  | 'master_weapon_12'
+  | 'master_weapon_13'
+  | 'master_weapon_14'
+  | 'master_weapon_15';
 export type WeaponDrawKind =
   | 'fist'
   | 'brass'
@@ -59,6 +75,12 @@ export interface WeaponDef {
   reachBonus: number;
   /** Extra crit chance, e.g. 0.06 = +6%. */
   critBonus: number;
+  /** Challenge Master reward weapon: locked until its Master is defeated. */
+  challenge?: boolean;
+  /** Challenge Master id (1..15) that awards this weapon. */
+  challengeMasterId?: number;
+  /** Perfect Counter damage multiplier (default 1 = no bonus). */
+  counterMult?: number;
   synergy: WeaponSynergy;
   draw: {
     kind: WeaponDrawKind;
@@ -77,6 +99,114 @@ export const WEAPON_LEVEL_GROWTH = 1.18;
 export const WEAPON_MAX_LEVEL = 10000;
 /** Exotic weapons use a steeper exponential curve: cost = baseCost * 1.20^level. */
 export const EXOTIC_WEAPON_LEVEL_GROWTH = 1.2;
+
+// ---------------------------------------------- Challenge Master weapons
+
+/** Placeholder stats for the 15 unique Challenge Master reward weapons. */
+const CHALLENGE_WEAPON_KINDS: WeaponDrawKind[] = [
+  'blade',
+  'staff',
+  'nunchucks',
+  'tonfas',
+  'takoba',
+  'pudao',
+  'urumi',
+  'canne',
+  'meteorhammer',
+  'karambit',
+  'brass',
+  'blade',
+  'staff',
+  'tonfas',
+  'pudao',
+];
+
+const CHALLENGE_WEAPON_ACCENTS = [
+  '#f97316',
+  '#f43f5e',
+  '#a78bfa',
+  '#38bdf8',
+  '#34d399',
+  '#facc15',
+  '#fb7185',
+  '#22d3ee',
+  '#c084fc',
+  '#f59e0b',
+  '#10b981',
+  '#ef4444',
+  '#8b5cf6',
+  '#0ea5e9',
+  '#eab308',
+];
+
+function challengeWeaponLength(kind: WeaponDrawKind): number {
+  switch (kind) {
+    case 'brass':
+    case 'fist':
+      return 0;
+    case 'blade':
+      return 38;
+    case 'staff':
+      return 70;
+    case 'pudao':
+      return 46;
+    case 'takoba':
+      return 42;
+    case 'urumi':
+      return 58;
+    case 'canne':
+      return 46;
+    case 'meteorhammer':
+      return 26;
+    case 'karambit':
+      return 15;
+    case 'tonfas':
+      return 30;
+    default:
+      return 17;
+  }
+}
+
+const round2 = (value: number): number => Math.round(value * 100) / 100;
+
+function buildChallengeWeapons(): WeaponDef[] {
+  return Array.from({ length: 15 }, (_, index) => {
+    const id = index + 1;
+    const pad = String(id).padStart(2, '0');
+    const kind = CHALLENGE_WEAPON_KINDS[index];
+    const accent = CHALLENGE_WEAPON_ACCENTS[index];
+    return {
+      id: `master_weapon_${pad}` as WeaponId,
+      name: `Master Weapon ${pad}`,
+      tagline: `Challenge Master ${pad} reward. Placeholder unique weapon with steep scaling.`,
+      icon: kind,
+      challenge: true,
+      challengeMasterId: id,
+      cost: 0,
+      unlockWave: Infinity,
+      upgradeCost: Math.round(400 * Math.pow(1.25, index)),
+      damageMult: round2(2.5 * Math.pow(1.18, index)),
+      speedMult: round2(1.1 + 0.015 * index),
+      reachBonus: 8 + 2 * index,
+      critBonus: round2(0.05 + 0.01 * index),
+      counterMult: round2(1.15 + 0.15 * index),
+      synergy: {
+        target: 'any',
+        title: `Master's Legacy ${pad}`,
+        description: 'Placeholder challenge synergy. Unique Master hooks can plug in later.',
+        short: 'Challenge reward',
+      },
+      draw: {
+        kind,
+        length: challengeWeaponLength(kind),
+        grip: kind === 'brass' || kind === 'fist' ? 0 : 8,
+        width: 3.2,
+        color: '#f8fafc',
+        accent,
+      },
+    };
+  });
+}
 
 export const WEAPONS: WeaponDef[] = [
   {
@@ -329,6 +459,7 @@ export const WEAPONS: WeaponDef[] = [
     },
     draw: { kind: 'karambit', length: 15, grip: 4, width: 2.4, color: '#FACC15', accent: '#fef9c3' },
   },
+  ...buildChallengeWeapons(),
 ];
 
 export const WEAPON_BY_ID = Object.fromEntries(WEAPONS.map((weapon) => [weapon.id, weapon])) as Record<
@@ -338,7 +469,10 @@ export const WEAPON_BY_ID = Object.fromEntries(WEAPONS.map((weapon) => [weapon.i
 
 export const EXOTIC_WEAPONS = WEAPONS.filter((weapon) => weapon.exotic);
 
-export const BASE_WEAPONS = WEAPONS.filter((weapon) => !weapon.exotic);
+/** Unique Challenge Master reward weapons (locked until the Master is defeated). */
+export const CHALLENGE_WEAPONS = WEAPONS.filter((weapon) => weapon.challenge);
+
+export const BASE_WEAPONS = WEAPONS.filter((weapon) => !weapon.exotic && !weapon.challenge);
 
 /** Per-level growth of a weapon: 1.18 for base weapons, 1.20 for exotic weapons. */
 export function weaponLevelGrowth(def: WeaponDef): number {

@@ -3,6 +3,7 @@ import { BALANCE } from '../data/balance';
 import { UPGRADE_EFFECTS, type UpgradeId } from '../data/upgrades';
 import { STYLE_BY_ID, type MartialStyle, type StyleId } from '../data/styles';
 import {
+  WEAPONS,
   WEAPON_BY_ID,
   synergyMatches,
   weaponStatMult,
@@ -94,39 +95,19 @@ export function promotedLevels(): UpgradeLevels {
   return { power: 1, speed: 1, crit: 1, gold: 1 };
 }
 
+function weaponLevelsAt(level: number): WeaponLevels {
+  const out = {} as WeaponLevels;
+  for (const weapon of WEAPONS) out[weapon.id] = level;
+  return out;
+}
+
 export function defaultWeaponLevels(): WeaponLevels {
-  return {
-    fists: 0,
-    brass: 0,
-    bo: 0,
-    nunchucks: 0,
-    tonfas: 0,
-    katana: 0,
-    takoba: 0,
-    urumi: 0,
-    pudao: 0,
-    canne: 0,
-    meteorhammer: 0,
-    karambit: 0,
-  };
+  return weaponLevelsAt(0);
 }
 
 /** Weapon levels after a Dan Promotion: all weapon upgrade levels reset to 1. */
 export function promotedWeaponLevels(): WeaponLevels {
-  return {
-    fists: 1,
-    brass: 1,
-    bo: 1,
-    nunchucks: 1,
-    tonfas: 1,
-    katana: 1,
-    takoba: 1,
-    urumi: 1,
-    pudao: 1,
-    canne: 1,
-    meteorhammer: 1,
-    karambit: 1,
-  };
+  return weaponLevelsAt(1);
 }
 
 /** Compute every derived combat stat from upgrades, style, weapon, weapon level, mastery and prestige. */

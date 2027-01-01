@@ -19,10 +19,13 @@ import {
   BOSS_TIMER_SECONDS,
   BOSS_XP_GROWTH,
   BOSS_REWARD_XP_MULT,
+  BOSS_STUN_IMMUNITY_SECONDS,
   bossArchetypeForWave,
   bossTierForWave,
   type BossId,
 } from '../data/bosses';
+import { BALANCE } from '../data/balance';
+import { CHALLENGE_MASTER_BY_ID } from '../data/challengeMasters';
 import { TAEKWONDO_COUNTER_DAMAGE_MULT } from '../data/styles';
 import { enemyHpForWave, goldForWave } from './combat';
 import { xpForKill } from './mastery';
@@ -56,6 +59,14 @@ export interface BossEncounter {
   stunCooldown: number;
   /** True when the boss was stunned on the previous combat tick. */
   wasStunned: boolean;
+  /** Challenge Master id when this encounter is a duel, else null. */
+  masterId: number | null;
+  /** Seconds between telegraphed heavy attacks. */
+  heavyEvery: number;
+  /** Seconds of stun immunity after recovering from a stun (poise). */
+  stunImmunity: number;
+  /** HP damage dealt by one un-countered heavy attack. */
+  heavyDamage: number;
 }
 
 export interface BossTickEvents {
@@ -81,14 +92,20 @@ export interface CounterTapOutcome {
   auraShattered: boolean;
 }
 
-/** Create the encounter state for a boss that just reached the hero. */
-export function createBossEncounter(id: BossId, wave: number): BossEncounter {
+/**
+ * Create the encounter state for a boss that just reached the hero.
+ * Pass `masterId` to run a Challenge Master duel on the same Stage Boss loop:
+ * the Master's attackInterval, stunPoise and heavyDamage replace the defaults.
+ */
+export function createBossEncounter(id: BossId, wave: number, masterId: number | null = null): BossEncounter {
   const arch = BOSS_BY_ID[id];
+  const master = masterId !== null ? CHALLENGE_MASTER_BY_ID[masterId] ?? null : null;
+  const heavyEvery = master ? master.attackInterval : BOSS_HEAVY_EVERY;
   return {
     id,
     wave,
     timeLeft: BOSS_TIMER_SECONDS,
-    heavyTimer: BOSS_HEAVY_EVERY,
+    heavyTimer: heavyEvery,
     telegraphElapsed: null,
     earlyTapped: false,
     auraLeft: 0,
@@ -96,6 +113,10 @@ export function createBossEncounter(id: BossId, wave: number): BossEncounter {
     heroStun: 0,
     stunCooldown: 0,
     wasStunned: false,
+    masterId: master ? master.id : null,
+    heavyEvery,
+    stunImmunity: master ? master.stunPoise : BOSS_STUN_IMMUNITY_SECONDS,
+    heavyDamage: master ? master.heavyDamage : BALANCE.baseHeroHp * BALANCE.bossHeavyHitFraction,
   };
 }
 
@@ -154,7 +175,7 @@ export function tickBossEncounter(enc: BossEncounter, dt: number, canStartHeavy:
       enc.heroStun = Math.max(enc.heroStun, stun);
       enc.telegraphElapsed = null;
       enc.earlyTapped = false;
-      enc.heavyTimer = BOSS_HEAVY_EVERY;
+      enc.heavyTimer = enc.heavyEvery;
       events.missed = true;
       events.earlyTap = early;
       events.stunApplied = stun;
@@ -175,7 +196,7 @@ export function tickBossEncounter(enc: BossEncounter, dt: number, canStartHeavy:
 /**
  * Resolve a tap on the Combat Canvas during a boss fight.
  * - Perfect Counter: tap inside the 0.35s window (ring overlaps the gold zone).
- *   Cancels the heavy attack, shatters the Chi Reflection Aura, resets the 6s cycle.
+ *   Cancels the heavy attack, shatters the Chi Reflection Aura, resets the heavy cycle.
  * - Early: tap before the window. The tap is consumed and the incoming stun is halved.
  * - None: no telegraph is active.
  */
@@ -185,7 +206,7 @@ export function resolveCounterTap(enc: BossEncounter): CounterTapOutcome {
     const auraShattered = enc.auraLeft > 0;
     enc.telegraphElapsed = null;
     enc.earlyTapped = false;
-    enc.heavyTimer = BOSS_HEAVY_EVERY;
+    enc.heavyTimer = enc.heavyEvery;
     if (auraShattered) {
       enc.auraLeft = 0;
       enc.auraCooldown = BOSS_AURA_PERIOD;
@@ -238,8 +259,8 @@ export function rollBossGemDrop(wave: number, rng: () => number = Math.random): 
   return rng() < BOSS_GEM_DROP_CHANCE ? bossGemDropForWave(wave) : 0;
 }
 
-/** Perfect Counter damage: 5x damage (Taekwondo 8x) as a guaranteed critical hit. */
+/** Perfect Counter damage: style multiplier (5x, Taekwondo 8x) x weapon counter multiplier, guaranteed crit. */
 export function bossCounterDamage(stats: PlayerStats): Decimal {
   const counterMult = stats.style.id === 'taekwondo' ? TAEKWONDO_COUNTER_DAMAGE_MULT : BOSS_COUNTER_DAMAGE_MULT;
-  return stats.damage.mul(counterMult).mul(stats.critDamage);
+  return stats.damage.mul(counterMult).mul(stats.weapon.counterMult ?? 1).mul(stats.critDamage);
 }

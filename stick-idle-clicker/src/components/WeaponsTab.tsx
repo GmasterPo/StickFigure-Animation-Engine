@@ -8,8 +8,10 @@ import {
   type ExoticWeaponId,
 } from '../data/monetization';
 import { STYLE_BY_ID } from '../data/styles';
+import { CHALLENGE_MASTER_BY_ID } from '../data/challengeMasters';
 import {
   BASE_WEAPONS,
+  CHALLENGE_WEAPONS,
   EXOTIC_WEAPONS,
   synergyMatches,
   weaponLevelGrowth,
@@ -105,6 +107,7 @@ function WeaponCard({ weapon }: { weapon: WeaponDef }) {
           <div className="detail-name">
             {weapon.name}
             {weapon.exotic && <span className="pill pill-exotic">EXOTIC</span>}
+            {weapon.challenge && <span className="pill pill-exotic">CHALLENGE</span>}
             {active && <span className="pill pill-active">EQUIPPED</span>}
             {!owned && (
               <span className="pill pill-locked">
@@ -409,6 +412,58 @@ function ExoticWeaponModal({ weapon, onClose }: { weapon: WeaponDef; onClose: ()
   );
 }
 
+/** Locked Challenge Master reward weapon: shows the reward and its Master gate. */
+function LockedChallengeWeaponCard({ weapon }: { weapon: WeaponDef }) {
+  const game = useGameState();
+  const stats = game.getStats();
+  const master = weapon.challengeMasterId ? CHALLENGE_MASTER_BY_ID[weapon.challengeMasterId] : null;
+  return (
+    <article
+      className="detail-card weapon-card locked challenge-weapon-card"
+      style={{ '--accent': '#FFD166' } as CSSProperties}
+      data-testid={`weapon-${weapon.id}`}
+    >
+      <div className="detail-head">
+        <div className="detail-emblem weapon-preview" title={`${weapon.name} preview`}>
+          <WeaponPreview id={weapon.id} trailColor={stats.style.trailColor} />
+        </div>
+        <div className="detail-title">
+          <div className="detail-name">
+            {weapon.name}
+            <span className="pill pill-exotic">CHALLENGE</span>
+            <span className="pill pill-locked">
+              <LockIcon size={10} /> LOCKED
+            </span>
+          </div>
+          <div className="detail-tagline">{weapon.tagline}</div>
+        </div>
+      </div>
+      <dl className="stat-grid">
+        <div>
+          <dt>ATK</dt>
+          <dd>{formatMultiplier(weapon.damageMult)}</dd>
+        </div>
+        <div>
+          <dt>DPS</dt>
+          <dd>{formatMultiplier(weapon.speedMult)}</dd>
+        </div>
+        <div>
+          <dt>Crit</dt>
+          <dd>+{Math.round(weapon.critBonus * 100)}%</dd>
+        </div>
+        <div>
+          <dt>Counter</dt>
+          <dd>×{(weapon.counterMult ?? 1).toFixed(2)}</dd>
+        </div>
+      </dl>
+      <p className="challenge-card-copy">
+        Defeat {master ? `${master.name} (${master.title})` : `Master ${weapon.challengeMasterId}`} in the Challenge
+        Master tab to unlock this weapon.
+      </p>
+    </article>
+  );
+}
+
 export function WeaponsTab() {
   const game = useGameState();
   const stats = game.getStats();
@@ -430,6 +485,25 @@ export function WeaponsTab() {
           <WeaponCard key={weapon.id} weapon={weapon} />
         ))}
       </div>
+
+      <section className="exotic-section" data-testid="challenge-weapons-section">
+        <div className="exotic-section-head armory-head">
+          <h3>Challenge Master Rewards</h3>
+          <p>
+            Fifteen unique placeholder weapons from the Challenge Masters. Defeat each Master once to unlock and
+            equip its weapon; replays do not give duplicates.
+          </p>
+        </div>
+        <div className="card-list">
+          {CHALLENGE_WEAPONS.map((weapon) =>
+            game.isWeaponUnlocked(weapon.id) ? (
+              <WeaponCard key={weapon.id} weapon={weapon} />
+            ) : (
+              <LockedChallengeWeaponCard key={weapon.id} weapon={weapon} />
+            ),
+          )}
+        </div>
+      </section>
 
       <section className="exotic-section" data-testid="armory-section">
         <div className="exotic-section-head armory-head">

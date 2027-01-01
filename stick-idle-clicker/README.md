@@ -306,6 +306,29 @@ Iaido Quick-Draw), Wave 30 Crimson Grandmaster (3s Chi Reflection Aura that
 halves auto-attack damage until a Perfect Counter shatters it), then repeats.
 HP and rewards grow exponentially per boss tier in `src/engine/boss.ts`.
 
+## Challenge Masters (15 Trials)
+
+`src/data/challengeMasters.ts` holds a 15-entry `CHALLENGE_MASTERS` config
+(`id` 1..15, placeholder `Master 01`–`Master 15`, titles `Trial I`–`Trial XV`,
+`styleId`, `visualPreset`, nullable `customHookId`). Every entry defines:
+
+- **Unlock gates:** `requiredWave` (10, 20, … 150) and `requiredStrength`
+  (player Strength = floor of combat DPS, set near 55% of the DPS needed to
+  beat the Master inside the timer). The Challenge Master tab shows both
+  progress gates on every card.
+- **Duel stats:** `maxHp`, `baseDamage`, `heavyDamage` (45 HP on Master 1,
+  scaling steeply), `attackInterval` and `stunPoise` (stun immunity seconds).
+- **Rewards:** `rewardWeaponId` (`master_weapon_01` … `master_weapon_15`) and
+  `trophyId` (`master_trophy_01` … `master_trophy_15`), mapped 1-to-1.
+
+Challenge duels reuse the Stage Boss loop (35s timer, telegraphed heavies,
+Perfect Counters, stun poise). The hero enters at 100% HP; a knockout or timeout
+shows a defeat summary with damage dealt vs. Master HP and returns to the
+Challenge Master screen without main-wave auto-farm. A victory shows a reward
+banner with the weapon stats and trophy; replays award nothing twice.
+`defeatedMasterIds` and `unlockedTrophyIds` persist in the local save, and the
+Trophy Shelf shows all 15 slots (silhouetted until earned).
+
 ## 5-Wave Combat Zones & Quick-Swap
 
 Progression rotates through four **Combat Zones** that shift every 5 waves
