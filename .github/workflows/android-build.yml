@@ -99,8 +99,9 @@ jobs:
           if-no-files-found: error
 
       - name: Publish latest debug APK to rolling release
-        # Keeps one prerelease updated with the newest debug APK so the in-app
-        # Settings button can download it without a GitHub login.
+        # Keeps one normal latest release updated with the newest debug APK so
+        # it stays visible on the repo page and the in-app Settings button can
+        # download it without a GitHub login.
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
@@ -110,8 +111,14 @@ jobs:
               --target "$GITHUB_SHA" \
               --title "Shadow Stick Android debug build" \
               --notes "Latest Android debug APK from main. Updated automatically by the Android Build workflow." \
-              --prerelease
+              --latest
           gh release upload android-debug-latest \
             android/app/build/outputs/apk/debug/app-debug.apk \
             --repo "$GITHUB_REPOSITORY" \
             --clobber
+          # Keep the rolling release as a normal latest release even if it was
+          # created earlier as a prerelease.
+          gh release edit android-debug-latest \
+            --repo "$GITHUB_REPOSITORY" \
+            --prerelease=false \
+            --latest
