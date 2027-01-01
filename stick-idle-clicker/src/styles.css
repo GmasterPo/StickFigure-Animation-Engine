@@ -93,6 +93,30 @@ button {
   pointer-events: none;
 }
 
+.pose-guides-toggle {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 5;
+  padding: 4px 8px;
+  border: 1px solid rgba(125, 211, 252, 0.4);
+  border-radius: 999px;
+  background: rgba(8, 12, 24, 0.72);
+  color: #bae6fd;
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.pose-guides-toggle.active {
+  border-color: rgba(52, 211, 153, 0.75);
+  background: rgba(6, 78, 59, 0.72);
+  color: #a7f3d0;
+}
+
 /* ------------------------------------------------------------------ panel */
 
 .panel {

@@ -42,11 +42,14 @@ src/
   canvas/
     rig.ts       forward kinematics and keyframe interpolation
     renderer.ts  Canvas 2D drawing: background, figures, weapons, juice, HUD
+  rigMath.ts     shared skeleton proportions, two-bone IK and vector helpers
   data/
     balance.ts   tuning values
     upgrades.ts  upgrade definitions and per-level effects
-    styles.ts    Boxing, Taekwondo, Muay Thai, Wing Chun: stances, WINDUP/IMPACT/RECOVERY
-                 strike keyframes, reach px, trail colours, passives and belt perks
+    styles.ts    All base, hybrid and exotic styles: 20/30/50 strike keyframes,
+                 combos, reach px, trail colours, passives and belt perks
+    stances.ts   explicit grounded stance targets and idle motion for every style
+    weaponStrikes.ts  per-weapon 20/30/50 swing, thrust and slam keyframes for every armed weapon
     weapons.ts   6 procedural weapons: stats, level scaling (1.18^level), unlock waves, synergies
     enemies.ts   Street Brawler, Riot Shielder, Shadow Assassin, Iron Brute, Acrobat
   components/  CombatViewport, StatHeader, UpgradePanel, UpgradesTab, StylesTab,
@@ -63,7 +66,10 @@ src/
    animation frame, and `CombatViewport` calls `game.update(dt)`.
 2. `COMBAT`: when the lead enemy reaches the active style's reach, scrolling slows
    and the squad queues behind it at `BALANCE.queueSpacing` world px. Auto-attacks
-   use the style's keyframe strikes (with a coloured motion trail during IMPACT);
+   use the equipped weapon's swing, thrust or slam keyframes when armed (Bare Fists
+   keeps the style's keyframe strikes). Signature body attacks keep their body
+   pose while the weapon keyframes drive the arms, with a coloured motion trail
+   during IMPACT;
    the lead enemy throws telegraphed attacks that can be evaded or parried.
 3. `DYING`: when the lead enemy reaches 0 HP it is launched off the right edge
    with knockback physics while the rest of the squad keeps approaching. When the
@@ -81,8 +87,9 @@ src/
 - Upgrades: Attack Power, Attack Speed, Critical Edge (crit chance + crit damage)
   and Gold Multiplier.
 - Styles: Boxing (free), Taekwondo (400 gold or wave 5), Muay Thai (1500 gold or
-  wave 12) and Wing Chun (4000 gold or wave 20). Styles can be quick-switched
-  mid-wave from the Styles tab.
+  wave 12), Wing Chun (4000 gold or wave 20), Karate (6500 gold or wave 26) and
+  Judo (9000 gold or wave 34). Styles can be quick-switched mid-combat from the
+  Styles tab.
 - Weapons: Bare Fists (free), Brass Knuckles (150 gold or wave 3), Bo Staff (350 or
   wave 6), Nunchucks (900 or wave 10), Twin Tonfas (1800 or wave 14) and Katana
   (3200 or wave 18). Each weapon is drawn procedurally from the forearm vector
@@ -116,12 +123,29 @@ src/
 Angle convention: 0 = down, +90 = forward, +180 = up. Rig proportions: head r 0.08H,
 torso 0.32H, upper arm 0.16H, forearm 0.16H, thigh 0.22H, shin 0.22H.
 
+Every style has its own grounded stance in `src/data/stances.ts` and cycles a
+3-4 strike combo (`STYLES[].strikes`). Style strike keyframes use the same
+timing split: 20% anticipation, 30% fast extension with the hit frame at 50%
+progress, then 50% guard recovery; enemy and boss strikes keep their own windup,
+impact and recovery split. Every armed weapon also has three procedural strike
+sequences in `src/data/weaponStrikes.ts` (swing, thrust or slam) that replace the
+upper-body attack pose while keeping the active style's planted feet, knees and
+hip; Bare Fists keeps the style's own strike keyframes. Signature special attacks
+marked `signatureBody` (Tornado Kick, headbutts, Flying Knee, Hip Toss throw and
+Seismic Stomp) keep the style strike's torso, head, hip, spin and leg keyframes
+while the weapon keyframes handle both arms. Changing style blends the
+stance and joint targets over 180 ms (`STANCE_BLEND_SECONDS`). The dev POSE GUIDES
+button overlays joints, knee angles, the ground plane and foot contact rings to
+check grounded feet and forward knee flexion.
+
 | Style | Reach | Interval | Trail | Passive |
 | --- | --- | --- | --- | --- |
 | Boxing | 65 px | 0.45 s | `#FFD166` jab streaks | +8% attack speed per consecutive hit on the same target, cap +80% (+160% Black), resets on a new target |
 | Taekwondo | 95 px | 0.75 s | `#06D6A0` crescent arcs | Knocks the target back 25 px and deals 60% splash to enemies within 40 px behind |
 | Muay Thai | 70 px | 0.60 s | `#EF476F` slash marks | Ignores 60% of shields and applies a 3 s bleed at 20% of hit damage per second |
 | Wing Chun | 60 px | 0.32 s | `#118AB2` fist afterimages | 35% (60% Black) chance to parry, negate damage and fire a 150% Chain Punch counter |
+| Karate | 74 px | 0.48 s | `#F97316` linear blitz streaks | +8% attack speed per consecutive hit on the same target, cap +80% (+160% Black), resets on a new target; Yellow Belt +10% crit chance |
+| Judo | 50 px | 0.72 s | `#F15BB5` grip streaks and throw rings | Every hit launches the target back 45 px (72 px Black); Yellow Belt +10% armor pierce |
 
 **Belts & Mastery** (`src/engine/mastery.ts`): each style has its own XP and level.
 Defeating an enemy grants XP to the equipped style (`8 * 1.15^(wave-1)` per kill,
@@ -130,10 +154,12 @@ Lv. 25, Blue Lv. 50, Brown Lv. 100, Black Lv. 200.
 
 - **Yellow Belt** — Boxing: every 5th hit is a 2.5x Lead Hook with a micro-stun.
   Taekwondo: +100% crit damage against knocked-back enemies. Muay Thai: 3x Flying
-  Knee when engaging a new enemy. Wing Chun: parry triggers a 3-hit Chain Punch burst.
+  Knee when engaging a new enemy. Wing Chun: parry triggers a 3-hit Chain Punch
+  burst. Karate: +10% crit chance. Judo: +10% armor pierce (shared with Dambe).
 - **Green Belt** — permanent global bonuses that apply to every style even when
   unequipped: Boxing +10% attack speed, Taekwondo +15% crit damage, Muay Thai +15%
-  attack power, Wing Chun +10% evasion and parry chance.
+  attack power, Wing Chun +10% evasion and parry chance, Karate +10% attack
+  power, Judo +10% attack power.
 - **Black Belt** — Boxing: combo cap +160%. Taekwondo: every 4th attack is a 360°
   Tornado Kick that hits twice. Muay Thai: bleed stacks without limit and can
   crit. Wing Chun: parry chance 60% and +50% gold on counter-kills.

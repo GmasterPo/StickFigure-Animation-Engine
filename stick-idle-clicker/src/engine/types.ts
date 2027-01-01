@@ -9,7 +9,7 @@ import type { ZoneId } from './waves';
 export type GamePhase = 'RUNNING' | 'COMBAT' | 'DYING';
 
 export interface HeroView {
-  attack: { strike: StrikeDef; progress: number } | null;
+  attack: { strike: StrikeDef; progress: number; /** Style combo index used to pick the weapon strike. */ index: number } | null;
   tapAnim: number;
   tapDuration: number;
   flinch: number;

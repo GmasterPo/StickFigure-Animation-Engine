@@ -131,6 +131,8 @@ export const STYLE_MASTERY_BONUSES: StyleMasteryBonusDef[] = [
   { id: 'taekwondo-green', styleId: 'taekwondo', tier: 'green', label: 'Crit Damage +15%', mods: { critDamageAdd: 0.15 } },
   { id: 'muaythai-green', styleId: 'muaythai', tier: 'green', label: 'Attack Power +15%', mods: { attackPowerPct: 0.15 } },
   { id: 'wingchun-green', styleId: 'wingchun', tier: 'green', label: 'Evasion & Parry +10%', mods: { evasionAdd: 0.1, parryAdd: 0.1 } },
+  { id: 'karate-green', styleId: 'karate', tier: 'green', label: 'Attack Power +10%', mods: { attackPowerPct: 0.1 } },
+  { id: 'judo-green', styleId: 'judo', tier: 'green', label: 'Attack Power +10%', mods: { attackPowerPct: 0.1 } },
   // Exotic styles: Green (Lv. 25) and Brown (Lv. 100) permanent bonuses.
   { id: 'dambe-green', styleId: 'dambe', tier: 'green', label: 'Armor Pierce +5%', mods: { armorPierceAdd: 0.05 } },
   { id: 'dambe-brown', styleId: 'dambe', tier: 'brown', label: 'Attack Power +10%', mods: { attackPowerPct: 0.1 } },

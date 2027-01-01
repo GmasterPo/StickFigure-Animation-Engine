@@ -5,7 +5,6 @@ import type { MasteryRecord } from './mastery';
 import type { ChiLevels, PeakMastery } from './prestige';
 import type { ProgressionSaveData } from './progressionTracker';
 import {
-  clearLocal,
   deserializeState,
   hasLocalSave,
   loadLocal,
@@ -134,9 +133,4 @@ export function readSave(): SaveData | null {
 /** Write the engine save through saveManager (envelope + cloud adapter hook + auto-save). */
 export function writeSave(data: SaveData): void {
   saveLocal(saveDataToState(data));
-}
-
-/** Remove the local save (new envelope key and legacy key). */
-export function clearSave(): void {
-  clearLocal();
 }

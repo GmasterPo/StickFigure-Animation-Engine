@@ -191,7 +191,7 @@ export const BOSSES: BossArchetype[] = [
         legBack: -28,
         kneeBack: 26,
       },
-    }),
+    }, 'authored'),
   },
   {
     id: 'phantom',
@@ -259,7 +259,7 @@ export const BOSSES: BossArchetype[] = [
         kneeBack: 14,
         hipY: 0,
       },
-    }),
+    }, 'authored'),
   },
   {
     id: 'crimson',
@@ -325,7 +325,7 @@ export const BOSSES: BossArchetype[] = [
         legBack: -24,
         kneeBack: 18,
       },
-    }),
+    }, 'authored'),
   },
 ];
 

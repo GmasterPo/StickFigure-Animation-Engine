@@ -168,9 +168,11 @@ export function computeStats(
     (1 + global.attackSpeedPct);
   const interval = Math.max(BALANCE.minInterval, rawInterval);
 
+  // Karate Yellow Belt adds +10% crit chance with this style.
+  const karateYellowCrit = style.id === 'karate' && beltIndex >= 1 ? 0.1 : 0;
   const critChance = Math.min(
     BALANCE.maxCritChance,
-    BALANCE.baseCritChance + levels.crit * UPGRADE_EFFECTS.critChanceAdd + weapon.critBonus + global.critChanceAdd,
+    BALANCE.baseCritChance + levels.crit * UPGRADE_EFFECTS.critChanceAdd + weapon.critBonus + global.critChanceAdd + karateYellowCrit,
   );
   const critDamage =
     BALANCE.baseCritDamage +
@@ -213,7 +215,7 @@ export function computeStats(
   // Global mastery Armor Pierce + Dambe Yellow Belt (+10% with this style).
   const armorPierce = Math.min(
     0.95,
-    style.armorPierce + global.armorPierceAdd + (style.abilities.launch && beltIndex >= 1 ? 0.1 : 0),
+    style.armorPierce + global.armorPierceAdd + ((style.id === 'dambe' || style.id === 'judo') && beltIndex >= 1 ? 0.1 : 0),
   );
 
   return {

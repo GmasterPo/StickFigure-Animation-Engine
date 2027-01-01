@@ -123,7 +123,7 @@ export const ENEMIES: EnemyArchetype[] = [
           legBack: -22,
           kneeBack: 20,
         },
-      }),
+      }, 'authored'),
     ],
   },
   {
@@ -193,7 +193,7 @@ export const ENEMIES: EnemyArchetype[] = [
           legBack: -22,
           kneeBack: 18,
         },
-      }),
+      }, 'authored'),
     ],
   },
   {
@@ -262,7 +262,7 @@ export const ENEMIES: EnemyArchetype[] = [
           legBack: -24,
           kneeBack: 20,
         },
-      }),
+      }, 'authored'),
     ],
   },
   {
@@ -331,7 +331,7 @@ export const ENEMIES: EnemyArchetype[] = [
           legBack: -24,
           kneeBack: 24,
         },
-      }),
+      }, 'authored'),
     ],
   },
   {
@@ -401,7 +401,7 @@ export const ENEMIES: EnemyArchetype[] = [
           legBack: -8,
           kneeBack: 6,
         },
-      }),
+      }, 'authored'),
     ],
   },
 ];

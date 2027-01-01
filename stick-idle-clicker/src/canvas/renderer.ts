@@ -1,10 +1,30 @@
 import { BALANCE } from '../data/balance';
 import { BOSS_BY_ID, BOSS_COUNTER_ZONE_RADIUS, BOSS_STROKE_MULT, type BossId } from '../data/bosses';
 import { ENEMY_BY_ID, type EnemyEmblem, type EnemyWeapon } from '../data/enemies';
-import { STYLE_BY_ID, type JointPose, type StrikeDef, type StyleId, type TrailKind } from '../data/styles';
+import { STANCE_BLEND_SECONDS, STANCE_DEFS, animateStance, blendStance, type StanceDef, type StanceTargets } from '../data/stances';
+import {
+  STYLE_BY_ID,
+  type JointPose,
+  type MartialStyle,
+  type StrikeDef,
+  type StyleId,
+  type TrailKind,
+} from '../data/styles';
 import { WEAPON_BY_ID, type WeaponDef, type WeaponId } from '../data/weapons';
+import { weaponStrikeFor, type WeaponStrikeDef } from '../data/weaponStrikes';
 import type { BossView, EnemyView, FloatKind, GameView } from '../engine/types';
-import { computeRig, runPose, sampleIdlePose, sampleStrikePose, type Rig, type Vec } from './rig';
+import {
+  computeRig,
+  computeStancePose,
+  jointAngleDeg,
+  runPose,
+  sampleIdlePose,
+  sampleStancePose,
+  sampleStrikePose,
+  sampleWeaponStrikePose,
+  type Rig,
+  type Vec,
+} from './rig';
 
 const TAU = Math.PI * 2;
 const DEG = Math.PI / 180;
@@ -1101,8 +1121,9 @@ function drawBossGear(
 type TrailStyle = { color: string; kind: TrailKind };
 
 /**
- * Procedural motion trails drawn during the IMPACT phase of a strike, in the
- * hero's local rig space (units = rig units, facing +X).
+ * Procedural motion trails drawn during the extension phase of a strike (from
+ * the end of the windup to the peak-extension hit frame), in the hero's local
+ * rig space (units = rig units, facing +X).
  */
 function drawStrikeTrail(
   ctx: CanvasRenderingContext2D,
@@ -1115,7 +1136,7 @@ function drawStrikeTrail(
 ): void {
   if (progress < strike.windupEnd || progress > strike.impactEnd) return;
   const u = clamp01((progress - strike.windupEnd) / Math.max(0.0001, strike.impactEnd - strike.windupEnd));
-  const alpha = Math.sin(u * Math.PI) * alphaScale;
+  const alpha = Math.min(1, u * 4) * (1 - 0.35 * u) * alphaScale;
   if (alpha <= 0.02) return;
   const color = trail.color;
 
@@ -1146,6 +1167,126 @@ function drawStrikeTrail(
       ctx.arc(rig.shoulderFront.x, rig.shoulderFront.y, dist(rig.shoulderFront, rig.handTipFront), -0.9, 0.7);
       ctx.stroke();
     }
+  } else if (trail.kind === 'cross-streaks') {
+    // Rear-hand straight punch: gold streaks trailing the rear fist.
+    const tip = rig.handTipBack;
+    const len = 32 + 18 * u;
+    for (let i = 0; i < 3; i += 1) {
+      const oy = (i - 1) * 4.2;
+      const start = {
+        x: Math.max(rig.elbowBack.x + 4, tip.x - len * (0.75 + i * 0.18)),
+        y: tip.y + oy * 0.6,
+      };
+      ctx.globalAlpha = alpha * (0.85 - i * 0.2);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 2.8 - i * 0.5;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y + oy * 0.3);
+      ctx.lineTo(tip.x, tip.y + oy);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.8;
+    ctx.fillStyle = '#FFE8B0';
+    ctx.beginPath();
+    ctx.arc(tip.x, tip.y, 3.2, 0, TAU);
+    ctx.fill();
+  } else if (trail.kind === 'hook-arc') {
+    // Lead hook: compact horizontal arc sweeping across head height.
+    const pivot = rig.shoulderFront;
+    const fist = rig.handTipFront;
+    const r = Math.max(14, dist(pivot, fist));
+    const end = Math.atan2(fist.y - pivot.y, fist.x - pivot.x);
+    const sweep = 1.05 + 0.45 * u;
+    for (const [width, spread, a] of [
+      [8, 1, 0.22],
+      [4, 0.7, 0.5],
+      [2.2, 0.45, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.ellipse(pivot.x, pivot.y, r, r * 0.45, -0.35, end - sweep * spread, end + 0.08);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.9;
+    ctx.fillStyle = '#FFE8B0';
+    ctx.beginPath();
+    ctx.arc(fist.x, fist.y, 3.2, 0, TAU);
+    ctx.fill();
+  } else if (trail.kind === 'uppercut-arc') {
+    // Rear uppercut: rising vertical trail driven from the waist to chin height.
+    const fist = rig.handTipBack;
+    const start = { x: fist.x - 10, y: fist.y + 24 * (0.45 + 0.55 * u) };
+    const ctrl = { x: fist.x - 12, y: fist.y + 8 };
+    for (const [width, a] of [
+      [8, 0.22],
+      [4, 0.5],
+      [2.2, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.moveTo(start.x, start.y);
+      ctx.quadraticCurveTo(ctrl.x, ctrl.y, fist.x, fist.y);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.75;
+    ctx.strokeStyle = '#FFE8B0';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(fist.x - 1.5, fist.y + 16 * (0.4 + 0.6 * u));
+    ctx.lineTo(fist.x + 0.5, fist.y + 3);
+    ctx.stroke();
+  } else if (trail.kind === 'side-arc') {
+    // Side kick: straight thrust streaks trailing the kicking foot.
+    const foot = rig.ankleFront;
+    const tip = rig.toeFront;
+    const len = 30 + 22 * u;
+    for (let i = 0; i < 3; i += 1) {
+      const oy = (i - 1) * 5;
+      ctx.globalAlpha = alpha * (0.8 - i * 0.18);
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3 - i * 0.6;
+      ctx.beginPath();
+      ctx.moveTo(Math.min(foot.x, tip.x) - len * (0.7 + i * 0.15), foot.y + oy * 0.6);
+      ctx.lineTo(foot.x, foot.y + oy * 0.2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.85;
+    ctx.strokeStyle = '#c8fff0';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(tip.x - 8 - u * 10, tip.y - 2);
+    ctx.lineTo(tip.x - 2, tip.y - 3);
+    ctx.stroke();
+  } else if (trail.kind === 'axe-arc') {
+    // Axe kick: tall vertical arc from overhead down through the target line.
+    const foot = rig.ankleFront;
+    const cx = rig.hip.x;
+    const cy = rig.hip.y - 8;
+    const r = Math.max(24, dist({ x: cx, y: cy }, foot));
+    const angle = Math.atan2(foot.y - cy, foot.x - cx);
+    for (const [width, spread, a] of [
+      [9, 0.95, 0.22],
+      [4.6, 0.7, 0.5],
+      [2.2, 0.45, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * (width > 5 ? 0.88 : 0.98), angle - spread * (0.5 + 0.5 * u), angle + 0.18);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.7;
+    ctx.strokeStyle = '#c8fff0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(foot.x - 1.5, foot.y - 24 * (0.4 + 0.6 * u));
+    ctx.lineTo(foot.x + 1, foot.y - 3);
+    ctx.stroke();
   } else if (trail.kind === 'crescent-arc') {
     // #06D6A0 crescent arcs swept by the kicking leg.
     const foot = rig.ankleFront;
@@ -1208,6 +1349,34 @@ function drawStrikeTrail(
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.arc(cx, cy, 6 + u * 18, 0, TAU);
+    ctx.stroke();
+  } else if (trail.kind === 'knee-arc') {
+    // Muay Thai clinch knee / Karate rising kick: arc sweeping up through the knee.
+    const knee = rig.kneeFront;
+    const foot = rig.ankleFront;
+    const cx = rig.hip.x;
+    const cy = rig.hip.y + 4;
+    const r = Math.max(16, dist({ x: cx, y: cy }, knee));
+    const angle = Math.atan2(knee.y - cy, knee.x - cx);
+    for (const [width, a] of [
+      [9, 0.2],
+      [4.6, 0.48],
+      [2.2, 0.9],
+    ] as const) {
+      ctx.globalAlpha = alpha * a;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width;
+      ctx.beginPath();
+      ctx.arc(cx, cy, r * (width > 5 ? 0.86 : 0.98), angle - 0.9 * (0.35 + u * 0.65), angle + 0.22);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = alpha * 0.72;
+    ctx.strokeStyle = '#FFE8B0';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(foot.x - 6 * (0.4 + 0.6 * u), foot.y + 14);
+    ctx.lineTo(knee.x, knee.y);
+    ctx.lineTo(foot.x, foot.y);
     ctx.stroke();
   } else if (trail.kind === 'rope-fist') {
     // Dambe: glowing #F77F00 impact rings around the oversized rope-wrapped rear fist.
@@ -1421,6 +1590,13 @@ export class CombatRenderer {
   private height = 0;
   private dpr = 1;
   private readonly stars: Star[] = [];
+  // Stance transition state: targets blend from the previous style to the new one.
+  private stanceFrom: StanceTargets | null = null;
+  private stanceToDef: StanceDef | null = null;
+  private stanceStyleId: StyleId | null = null;
+  private stanceBlendStartMs = 0;
+  /** Dev-only POSE GUIDES overlay (joints, knee angles, ground plane). */
+  private poseGuides = false;
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -1440,6 +1616,38 @@ export class CombatRenderer {
         phase: rand() * TAU,
       });
     }
+  }
+
+  /** Dev POSE GUIDES overlay toggle: draws joints, knee angles and the ground line. */
+  setPoseGuides(enabled: boolean): void {
+    this.poseGuides = enabled;
+  }
+
+  private currentStanceTargets(time: number, nowMs: number): StanceTargets | null {
+    if (!this.stanceToDef) return null;
+    const animated = animateStance(this.stanceToDef.targets, this.stanceToDef.motion, time);
+    if (!this.stanceFrom) return animated;
+    const raw = clamp01((nowMs - this.stanceBlendStartMs) / (STANCE_BLEND_SECONDS * 1000));
+    if (raw >= 1) {
+      this.stanceFrom = null;
+      return animated;
+    }
+    const eased = raw * raw * (3 - 2 * raw);
+    return blendStance(this.stanceFrom, animated, eased);
+  }
+
+  /** Current animated stance targets, blending from the previous style over ~180 ms. */
+  private resolveStanceTargets(styleId: StyleId, time: number, nowMs: number): StanceTargets {
+    const def = STANCE_DEFS[styleId];
+    if (this.stanceStyleId !== styleId) {
+      // Snapshot what is on screen now so a style toggle never pops.
+      const previous = this.currentStanceTargets(time, nowMs);
+      this.stanceFrom = previous;
+      this.stanceBlendStartMs = nowMs;
+      this.stanceStyleId = styleId;
+    }
+    this.stanceToDef = def;
+    return this.currentStanceTargets(time, nowMs) ?? animateStance(def.targets, def.motion, time);
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -1696,19 +1904,30 @@ export class CombatRenderer {
     const style = STYLE_BY_ID[view.styleId];
     const weapon = WEAPON_BY_ID[view.weaponId];
     const hero = view.hero;
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : view.time * 1000;
+    // Idle, strike start and strike recovery all build on the blended stance so
+    // switching between styles transforms the whole joint chain smoothly.
+    const stancePose = computeStancePose(this.resolveStanceTargets(view.styleId, view.time, nowMs));
     let pose: JointPose;
     let activeStrike: StrikeDef | null = null;
+    let activeWeaponStrike: WeaponStrikeDef | null = null;
     if (hero.attack) {
       activeStrike = hero.attack.strike;
-      pose = sampleStrikePose(style.idle, hero.attack.strike, hero.attack.progress);
+      activeWeaponStrike = weaponStrikeFor(view.weaponId, hero.attack.index);
+      pose = activeWeaponStrike
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, hero.attack.progress, activeStrike)
+        : sampleStrikePose(stancePose, hero.attack.strike, hero.attack.progress);
     } else if (view.phase === 'RUNNING') {
       pose = runPose(view.time * 9.5);
     } else if (hero.tapAnim > 0) {
-      const progress = 1 - hero.tapAnim / hero.tapDuration;
+      const progress = clamp01(1 - hero.tapAnim / hero.tapDuration);
       activeStrike = style.strikes[0];
-      pose = sampleStrikePose(style.idle, style.strikes[0], clamp01(progress));
+      activeWeaponStrike = weaponStrikeFor(view.weaponId, 0);
+      pose = activeWeaponStrike
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, progress, activeStrike)
+        : sampleStrikePose(stancePose, style.strikes[0], progress);
     } else {
-      pose = sampleIdlePose(style.idle, view.time);
+      pose = stancePose;
     }
     if (hero.flinch > 0) pose = applyFlinch(pose, hero.flinch);
     const rig = computeRig(pose);
@@ -1747,11 +1966,11 @@ export class CombatRenderer {
     const ctx = this.ctx;
 
     // Exotic style accents: Dambe rope-wrapped rear fist, Savate glowing boot tips.
-    if (style.abilities.launch || style.abilities.savateBonus) {
+    if (style.id === 'dambe' || style.abilities.savateBonus) {
       ctx.save();
       ctx.translate(heroX, hipScreenY);
       ctx.scale(rigScale, rigScale);
-      if (style.abilities.launch) {
+      if (style.id === 'dambe') {
         const fist = rig.handTipBack;
         ctx.shadowColor = '#F77F00';
         ctx.shadowBlur = 14;
@@ -1900,6 +2119,161 @@ export class CombatRenderer {
       ctx2.fill();
       ctx2.restore();
     }
+    if (this.poseGuides) {
+      this.drawPoseGuides(rig, heroX, groundY, rigScale, style, weapon, activeWeaponStrike, activeStrike);
+    }
+  }
+
+  /**
+   * Dev-only POSE GUIDES overlay: draws the joint chain, ground plane, facing
+   * arrow and interior knee angles so stance silhouettes can be checked.
+   */
+  private drawPoseGuides(
+    rig: Rig,
+    heroX: number,
+    groundY: number,
+    rigScale: number,
+    style: MartialStyle,
+    weapon: WeaponDef,
+    weaponStrike: WeaponStrikeDef | null,
+    strike: StrikeDef | null,
+  ): void {
+    const { ctx } = this;
+    const hipScreenY = groundY - rig.anchorY * rigScale;
+    const inv = 1 / Math.max(0.2, rigScale);
+    ctx.save();
+    ctx.translate(heroX, hipScreenY);
+    ctx.scale(rigScale, rigScale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Ground plane: anchorY maps to the screen groundY line.
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.75)';
+    ctx.lineWidth = 1.2 * inv;
+    ctx.setLineDash([4 * inv, 3 * inv]);
+    ctx.beginPath();
+    ctx.moveTo(-32, rig.anchorY);
+    ctx.lineTo(50, rig.anchorY);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    // Facing arrow (+X).
+    const arrowY = rig.anchorY - 12;
+    ctx.strokeStyle = 'rgba(125, 211, 252, 0.9)';
+    ctx.fillStyle = 'rgba(125, 211, 252, 0.9)';
+    ctx.lineWidth = 1.4 * inv;
+    ctx.beginPath();
+    ctx.moveTo(-30, arrowY);
+    ctx.lineTo(-16, arrowY);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(-16, arrowY);
+    ctx.lineTo(-19.5, arrowY - 2.2);
+    ctx.lineTo(-19.5, arrowY + 2.2);
+    ctx.closePath();
+    ctx.fill();
+
+    // Guide skeleton lines.
+    const guideLinear = (points: Vec[], color: string, width = 1.3) => {
+      ctx.strokeStyle = color;
+      ctx.lineWidth = width * inv;
+      ctx.beginPath();
+      ctx.moveTo(points[0].x, points[0].y);
+      for (let i = 1; i < points.length; i += 1) ctx.lineTo(points[i].x, points[i].y);
+      ctx.stroke();
+    };
+    guideLinear([rig.hip, rig.neck, rig.head], 'rgba(134, 239, 172, 0.85)');
+    guideLinear([rig.hipFront, rig.hipBack], 'rgba(134, 239, 172, 0.65)');
+    guideLinear([rig.shoulderFront, rig.shoulderBack], 'rgba(134, 239, 172, 0.65)');
+    guideLinear([rig.hipFront, rig.kneeFront, rig.ankleFront, rig.toeFront], 'rgba(251, 191, 36, 0.9)');
+    guideLinear([rig.hipBack, rig.kneeBack, rig.ankleBack, rig.toeBack], 'rgba(244, 114, 182, 0.9)');
+    guideLinear([rig.shoulderFront, rig.elbowFront, rig.handFront, rig.handTipFront], 'rgba(96, 165, 250, 0.85)');
+    guideLinear([rig.shoulderBack, rig.elbowBack, rig.handBack, rig.handTipBack], 'rgba(167, 139, 250, 0.85)');
+
+    // Joint markers.
+    const dot = (p: Vec, r: number, color: string) => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, r, 0, TAU);
+      ctx.fill();
+    };
+    dot(rig.hip, 1.9, '#86efac');
+    dot(rig.neck, 1.6, '#86efac');
+    dot(rig.shoulderFront, 1.8, '#93c5fd');
+    dot(rig.shoulderBack, 1.8, '#c4b5fd');
+    dot(rig.elbowFront, 1.9, '#60a5fa');
+    dot(rig.elbowBack, 1.9, '#a78bfa');
+    dot(rig.handFront, 1.9, '#60a5fa');
+    dot(rig.handBack, 1.9, '#a78bfa');
+    dot(rig.hipFront, 2, '#fbbf24');
+    dot(rig.hipBack, 2, '#f472b6');
+    dot(rig.kneeFront, 2.5, '#fbbf24');
+    dot(rig.kneeBack, 2.5, '#f472b6');
+    dot(rig.ankleFront, 2, '#fbbf24');
+    dot(rig.ankleBack, 2, '#f472b6');
+
+    // Ground contact rings on each foot.
+    const contactFoot = (ankle: Vec, toe: Vec): Vec =>
+      Math.abs(ankle.y - rig.anchorY) <= Math.abs(toe.y - rig.anchorY) ? ankle : toe;
+    for (const p of [contactFoot(rig.ankleFront, rig.toeFront), contactFoot(rig.ankleBack, rig.toeBack)]) {
+      ctx.strokeStyle = '#34d399';
+      ctx.lineWidth = 1.4 * inv;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, 2.8, 0, TAU);
+      ctx.stroke();
+    }
+
+    // Knee angles: arc between thigh and shin plus the hip-ankle chord.
+    const drawKnee = (label: string, hip: Vec, knee: Vec, ankle: Vec, color: string) => {
+      ctx.strokeStyle = 'rgba(148, 163, 184, 0.6)';
+      ctx.lineWidth = 0.8 * inv;
+      ctx.setLineDash([2.5 * inv, 2.5 * inv]);
+      ctx.beginPath();
+      ctx.moveTo(hip.x, hip.y);
+      ctx.lineTo(ankle.x, ankle.y);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      const a1 = Math.atan2(hip.y - knee.y, hip.x - knee.x);
+      let diff = Math.atan2(ankle.y - knee.y, ankle.x - knee.x) - a1;
+      while (diff > Math.PI) diff -= TAU;
+      while (diff < -Math.PI) diff += TAU;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.5 * inv;
+      ctx.beginPath();
+      ctx.arc(knee.x, knee.y, 6.5, a1, a1 + diff, diff < 0);
+      ctx.stroke();
+      const angle = Math.round(jointAngleDeg(hip, knee, ankle));
+      const lx = Math.max(knee.x, (hip.x + ankle.x) / 2) + 4;
+      const ly = knee.y + (label === 'F' ? -7 : 5);
+      const text = `${label} ${angle}°`;
+      ctx.font = `800 ${9 * inv}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.lineWidth = 2.5 * inv;
+      ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';
+      ctx.strokeText(text, lx, ly);
+      ctx.fillStyle = color;
+      ctx.fillText(text, lx, ly);
+    };
+    drawKnee('F', rig.hipFront, rig.kneeFront, rig.ankleFront, '#fbbf24');
+    drawKnee('B', rig.hipBack, rig.kneeBack, rig.ankleBack, '#f472b6');
+
+    ctx.restore();
+
+    // Style label in screen space, clear of the figure.
+    ctx.save();
+    ctx.font = '800 9px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const action = weaponStrike ? ` · ${weaponStrike.motion.toUpperCase()}` : '';
+    const body = strike?.signatureBody ? ` · ${strike.name.toUpperCase()}` : '';
+    const label = `POSE GUIDES · ${style.name.toUpperCase()} · ${weapon.name.toUpperCase()}${action}${body}`;
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';
+    ctx.strokeText(label, 10, 32);
+    ctx.fillStyle = 'rgba(226, 236, 255, 0.9)';
+    ctx.fillText(label, 10, 32);
+    ctx.restore();
   }
 
   /**
@@ -1993,7 +2367,9 @@ export class CombatRenderer {
     ctx.clearRect(0, 0, w, h);
     const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
     const strike = style.strikes[0];
-    const pose = progress === null ? sampleIdlePose(style.idle, now) : sampleStrikePose(style.idle, strike, progress);
+    const stance = STANCE_DEFS[styleId];
+    const basePose = sampleStancePose(stance, now);
+    const pose = progress === null ? basePose : sampleStrikePose(basePose, strike, progress);
     const rig = computeRig(pose);
     const scale = h / 150;
     const groundY = h * 0.9;
@@ -2024,11 +2400,11 @@ export class CombatRenderer {
     });
 
     // Exotic accents (same as the combat lane): rope-wrapped rear fist, boot glows.
-    if (style.abilities.launch || style.abilities.savateBonus) {
+    if (style.id === 'dambe' || style.abilities.savateBonus) {
       ctx.save();
       ctx.translate(heroX, groundY - rig.anchorY * scale);
       ctx.scale(scale, scale);
-      if (style.abilities.launch) {
+      if (style.id === 'dambe') {
         const fist = rig.handTipBack;
         ctx.fillStyle = '#F77F00';
         ctx.beginPath();
