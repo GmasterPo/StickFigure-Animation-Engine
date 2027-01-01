@@ -1879,8 +1879,10 @@ export class CombatRenderer {
     ctx.lineTo(width, groundY);
     ctx.stroke();
 
+    // Ground moves left as the hero runs right: scroll distance pushes the ticks
+    // toward -X, the same direction as the far and mid layers.
     const step = 44;
-    const offset = mod(scrollPx, step);
+    const offset = -mod(scrollPx, step);
     ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
