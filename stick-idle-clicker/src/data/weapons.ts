@@ -1,4 +1,3 @@
-import Decimal from 'break_infinity.js';
 import type { StyleId } from './styles';
 
 export type WeaponId =
@@ -349,11 +348,6 @@ export function weaponLevelGrowth(def: WeaponDef): number {
 /** Base stat multiplier of a weapon at a given level: damageMult * growth^level. */
 export function weaponStatMult(def: WeaponDef, level: number): number {
   return def.damageMult * Math.pow(weaponLevelGrowth(def), Math.max(0, Math.floor(level)));
-}
-
-/** Gold cost of the next level from `level` to `level + 1`. */
-export function weaponUpgradeCost(def: WeaponDef, level: number): Decimal {
-  return new Decimal(def.upgradeCost).mul(Decimal.pow(weaponLevelGrowth(def), Math.max(0, level)));
 }
 
 /** Whether a weapon's synergy is active for the given style (ignores ownership). */

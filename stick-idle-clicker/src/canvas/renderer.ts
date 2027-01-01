@@ -1,7 +1,7 @@
 import { BALANCE } from '../data/balance';
 import { BOSS_BY_ID, BOSS_COUNTER_ZONE_RADIUS, BOSS_STROKE_MULT, type BossId } from '../data/bosses';
 import { ENEMY_BY_ID, type EnemyEmblem, type EnemyWeapon } from '../data/enemies';
-import { STANCE_BLEND_SECONDS, animateStance, blendStance, type StanceDef, type StanceTargets } from '../data/stances';
+import { STANCE_BLEND_SECONDS, STANCE_DEFS, animateStance, blendStance, type StanceDef, type StanceTargets } from '../data/stances';
 import {
   STYLE_BY_ID,
   type JointPose,
@@ -22,7 +22,6 @@ import {
   sampleStancePose,
   sampleStrikePose,
   sampleWeaponStrikePose,
-  stanceForStyle,
   type Rig,
   type Vec,
 } from './rig';
@@ -1639,7 +1638,7 @@ export class CombatRenderer {
 
   /** Current animated stance targets, blending from the previous style over ~180 ms. */
   private resolveStanceTargets(styleId: StyleId, time: number, nowMs: number): StanceTargets {
-    const def = stanceForStyle(styleId, STYLE_BY_ID[styleId].idle);
+    const def = STANCE_DEFS[styleId];
     if (this.stanceStyleId !== styleId) {
       // Snapshot what is on screen now so a style toggle never pops.
       const previous = this.currentStanceTargets(time, nowMs);
@@ -2266,9 +2265,9 @@ export class CombatRenderer {
     ctx.font = '800 9px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif';
     ctx.textAlign = 'left';
     ctx.textBaseline = 'top';
+    const action = weaponStrike ? ` · ${weaponStrike.motion.toUpperCase()}` : '';
     const body = strike?.signatureBody ? ` · ${strike.name.toUpperCase()}` : '';
-    const action = weaponStrike ? ` · ${weaponStrike.motion.toUpperCase()}${body}` : '';
-    const label = `POSE GUIDES · ${style.name.toUpperCase()} · ${weapon.name.toUpperCase()}${action}`;
+    const label = `POSE GUIDES · ${style.name.toUpperCase()} · ${weapon.name.toUpperCase()}${action}${body}`;
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';
     ctx.strokeText(label, 10, 32);
@@ -2368,7 +2367,7 @@ export class CombatRenderer {
     ctx.clearRect(0, 0, w, h);
     const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
     const strike = style.strikes[0];
-    const stance = stanceForStyle(styleId, style.idle);
+    const stance = STANCE_DEFS[styleId];
     const basePose = sampleStancePose(stance, now);
     const pose = progress === null ? basePose : sampleStrikePose(basePose, strike, progress);
     const rig = computeRig(pose);

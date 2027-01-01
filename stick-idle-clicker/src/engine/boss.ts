@@ -103,11 +103,6 @@ export function inCounterWindow(enc: BossEncounter): boolean {
   return enc.telegraphElapsed !== null && enc.telegraphElapsed >= BOSS_HEAVY_WINDUP - BOSS_COUNTER_WINDOW;
 }
 
-/** True while the Chi Reflection Aura is active. */
-export function isAuraActive(enc: BossEncounter | null): boolean {
-  return Boolean(enc && enc.auraLeft > 0);
-}
-
 /**
  * Advance the boss encounter by `dt` seconds.
  * `canStartHeavy` is false while the boss itself is stunned or staggered.

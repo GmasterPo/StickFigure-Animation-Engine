@@ -114,17 +114,6 @@ const TAEKWONDO_MOTION: StanceMotion = {
   guardSpeed: 9.5,
 };
 
-export const DEFAULT_STANCE_MOTION: StanceMotion = {
-  bounceAmp: 0.45,
-  bounceSpeed: 5.2,
-  swayAmp: 0.25,
-  swaySpeed: 2.2,
-  rollAmp: 1,
-  rollSpeed: 2.4,
-  guardAmp: 0.25,
-  guardSpeed: 5.2,
-};
-
 /** Compact stance builder: hipY is stored as the negative height of the hip above ground. */
 function makeStance(
   hipX: number,

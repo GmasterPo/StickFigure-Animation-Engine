@@ -42,6 +42,7 @@ src/
   canvas/
     rig.ts       forward kinematics and keyframe interpolation
     renderer.ts  Canvas 2D drawing: background, figures, weapons, juice, HUD
+  rigMath.ts     shared skeleton proportions, two-bone IK and vector helpers
   data/
     balance.ts   tuning values
     upgrades.ts  upgrade definitions and per-level effects
@@ -123,9 +124,10 @@ Angle convention: 0 = down, +90 = forward, +180 = up. Rig proportions: head r 0.
 torso 0.32H, upper arm 0.16H, forearm 0.16H, thigh 0.22H, shin 0.22H.
 
 Every style has its own grounded stance in `src/data/stances.ts` and cycles a
-3-4 strike combo (`STYLES[].strikes`). Strike keyframes keep the same timing
-split: 20% anticipation, 30% fast extension with the hit frame at 50% progress,
-then 50% guard recovery. Every armed weapon also has three procedural strike
+3-4 strike combo (`STYLES[].strikes`). Style strike keyframes use the same
+timing split: 20% anticipation, 30% fast extension with the hit frame at 50%
+progress, then 50% guard recovery; enemy and boss strikes keep their own windup,
+impact and recovery split. Every armed weapon also has three procedural strike
 sequences in `src/data/weaponStrikes.ts` (swing, thrust or slam) that replace the
 upper-body attack pose while keeping the active style's planted feet, knees and
 hip; Bare Fists keeps the style's own strike keyframes. Signature special attacks

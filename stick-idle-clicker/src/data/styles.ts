@@ -8,6 +8,25 @@
  * `hipX`/`hipY`/`spin`/`footFront`/`footBack` are small rig extras.
  */
 
+import {
+  ARM_POLE,
+  DEG,
+  FOOT,
+  FOREARM,
+  HIP_WIDTH,
+  LEG_POLE,
+  SHOULDER_T,
+  SHOULDER_WIDTH,
+  SHIN,
+  THIGH,
+  TORSO_LEN,
+  UPPER_ARM,
+  add,
+  angleOf,
+  dir,
+  solveTwoBoneIK,
+} from '../rigMath';
+
 export const POSE_KEYS = [
   'hipX',
   'hipY',
@@ -211,7 +230,6 @@ export interface MartialStyle {
   passiveName: string;
   passiveText: string;
   perks: StylePerkTexts;
-  idle: JointPose;
   /** Regular auto-attack cycle. */
   strikes: StrikeDef[];
   specials: {
@@ -242,20 +260,25 @@ interface StrikeInput {
   recovery?: PoseInput;
 }
 
+export type StrikeTiming = 'fixed' | 'authored';
+
 /**
- * Build a strike with three fixed phases: 20% anticipation/chamber, 30% fast
- * extension with the hit frame at peak extension, and 50% snap recovery.
+ * Build a strike keyframe sequence. Hero strikes use three fixed phases: 20%
+ * anticipation/chamber, 30% fast extension with the hit frame at peak
+ * extension, and 50% snap recovery. Enemy and boss strikes pass 'authored' to
+ * keep their own windup, impact and recovery split.
  */
-export function makeStrike(input: StrikeInput): StrikeDef {
+export function makeStrike(input: StrikeInput, timing: StrikeTiming = 'fixed'): StrikeDef {
   const totalMs = input.windupMs + input.impactMs + input.recoveryMs;
-  const windupEnd = 0.2;
-  const impactEnd = 0.5;
+  const fixed = timing === 'fixed';
+  const windupEnd = fixed ? 0.2 : input.windupMs / totalMs;
+  const impactEnd = fixed ? 0.5 : (input.windupMs + input.impactMs) / totalMs;
   return {
     id: input.id,
     name: input.name,
-    windupMs: totalMs * 0.2,
-    impactMs: totalMs * 0.3,
-    recoveryMs: totalMs * 0.5,
+    windupMs: fixed ? totalMs * 0.2 : input.windupMs,
+    impactMs: fixed ? totalMs * 0.3 : input.impactMs,
+    recoveryMs: fixed ? totalMs * 0.5 : input.recoveryMs,
     duration: totalMs / 1000,
     windupEnd,
     impactEnd,
@@ -277,17 +300,6 @@ export function makeStrike(input: StrikeInput): StrikeDef {
 
 // ------------------------------------------------------------------ Boxing
 
-const BOXING_IDLE = pose({
-  torsoLean: 12,
-  armFront: 45,
-  elbowFront: 145,
-  armBack: 35,
-  elbowBack: 155,
-  legFront: 25,
-  kneeFront: 15,
-  legBack: -20,
-  kneeBack: 20,
-});
 // Four-punch chain: Jab -> Cross -> Lead Hook -> Rear Uppercut. Legs are solved
 // from foot targets so every punch starts and snaps back to the tight guard.
 const JAB_WINDUP = pose({ hipX: -0.3, hipY: 0, spin: 0, torsoLean: 8, head: 1, armFront: 62, elbowFront: -145, armBack: 68, elbowBack: -150, legFront: 30.7, kneeFront: -12.4, footFront: 12.4, legBack: 21.2, kneeBack: -36.4, footBack: 22.4 });
@@ -370,17 +382,6 @@ const BOXING_REAR_UPPERCUT = makeStrike({
 
 // --------------------------------------------------------------- Taekwondo
 
-const TKD_IDLE = pose({
-  torsoLean: 5,
-  armFront: 30,
-  elbowFront: 120,
-  armBack: 20,
-  elbowBack: 130,
-  legFront: 30,
-  kneeFront: 10,
-  legBack: -25,
-  kneeBack: 15,
-});
 // Three-kick chain: Lead Roundhouse -> Side Kick -> Axe Kick. Each kick starts
 // from a knee chamber, pivots the planted support foot and leans the torso back.
 const ROUNDHOUSE_CHAMBER = pose({ hipX: -1.5, hipY: 0, spin: 0, torsoLean: -14, head: 0, armFront: 52, elbowFront: 148, armBack: 52, elbowBack: -168, legFront: 131.4, kneeFront: -16.9, footFront: -38.1, legBack: 24.6, kneeBack: -49.6, footBack: 21.6 });
@@ -481,67 +482,12 @@ const TKD_TORNADO = makeStrike({
 // knee/elbow poles as the rig solves the limb angles, so authored keyframes
 // keep support feet planted and knees bending naturally forward.
 
-const POSE_DEG = Math.PI / 180;
-const RIG_THIGH = 22;
-const RIG_SHIN = 22;
-const RIG_HIP_HALF = 2.4;
-const RIG_FOOT = 9;
-const RIG_UPPER_ARM = 16;
-const RIG_FOREARM = 16;
-const RIG_TORSO = 32;
-const RIG_SHOULDER_T = 0.84;
-const RIG_SHOULDER_WIDTH = 4.4;
-const LEG_POLE = { x: 1, y: -0.2 };
-const ARM_POLE = { x: 0, y: 1 };
-
 export type FootTarget = [x: number, y: number, pitch: number];
 export type HandTarget = [x: number, y: number];
 
-function dirVec(deg: number): { x: number; y: number } {
-  const r = deg * POSE_DEG;
-  return { x: Math.sin(r), y: Math.cos(r) };
-}
-
-function addVec(a: { x: number; y: number }, b: { x: number; y: number }): { x: number; y: number } {
-  return { x: a.x + b.x, y: a.y + b.y };
-}
-
-function angleOfVec(v: { x: number; y: number }): number {
-  return Math.atan2(v.x, v.y) / POSE_DEG;
-}
-
-function solveBone(
-  root: { x: number; y: number },
-  target: { x: number; y: number },
-  upper: number,
-  lower: number,
-  pole: { x: number; y: number },
-): { mid: { x: number; y: number }; end: { x: number; y: number } } {
-  const dx = target.x - root.x;
-  const dy = target.y - root.y;
-  const raw = Math.hypot(dx, dy);
-  const minReach = Math.abs(upper - lower) + 0.5;
-  const maxReach = upper + lower - 0.05;
-  const dist = Math.min(maxReach, Math.max(minReach, raw));
-  const ux = raw > 1e-6 ? dx / raw : 0;
-  const uy = raw > 1e-6 ? dy / raw : 1;
-  const along = (upper * upper - lower * lower + dist * dist) / (2 * dist);
-  const height = Math.sqrt(Math.max(0, upper * upper - along * along));
-  let px = -uy;
-  let py = ux;
-  if (px * pole.x + py * pole.y < 0) {
-    px = -px;
-    py = -py;
-  }
-  return {
-    mid: { x: root.x + ux * along + px * height, y: root.y + uy * along + py * height },
-    end: { x: root.x + ux * dist, y: root.y + uy * dist },
-  };
-}
-
 /** A grounded foot target: the lowest point (toe for a raised heel) sits on y = 0. */
 export function plantedFoot(x: number, pitch = 0): FootTarget {
-  return [x, RIG_FOOT * Math.sin(Math.min(0, pitch) * POSE_DEG), pitch];
+  return [x, FOOT * Math.sin(Math.min(0, pitch) * DEG), pitch];
 }
 
 export interface KeyPoseInput {
@@ -563,23 +509,23 @@ export function keyPose(k: KeyPoseInput): JointPose {
   const hipX = k.hipX ?? 0;
   const lean = k.torsoLean;
   const torsoA = 180 - lean;
-  const torso = dirVec(torsoA);
-  const fwd = dirVec(90 - lean);
+  const torso = dir(torsoA);
+  const fwd = dir(90 - lean);
   const shoulderCenter = {
-    x: torso.x * RIG_TORSO * RIG_SHOULDER_T,
-    y: torso.y * RIG_TORSO * RIG_SHOULDER_T,
+    x: torso.x * TORSO_LEN * SHOULDER_T,
+    y: torso.y * TORSO_LEN * SHOULDER_T,
   };
-  const shoulderFront = addVec(shoulderCenter, { x: fwd.x * RIG_SHOULDER_WIDTH, y: fwd.y * RIG_SHOULDER_WIDTH });
-  const shoulderBack = addVec(shoulderCenter, { x: -fwd.x * RIG_SHOULDER_WIDTH, y: -fwd.y * RIG_SHOULDER_WIDTH });
+  const shoulderFront = add(shoulderCenter, { x: fwd.x * SHOULDER_WIDTH, y: fwd.y * SHOULDER_WIDTH });
+  const shoulderBack = add(shoulderCenter, { x: -fwd.x * SHOULDER_WIDTH, y: -fwd.y * SHOULDER_WIDTH });
 
   const solveLeg = (jointX: number, target: FootTarget) => {
     const root = { x: jointX, y: 0 };
     const localTarget = { x: target[0] - hipX, y: k.hipHeight + target[1] };
-    const ik = solveBone(root, localTarget, RIG_THIGH, RIG_SHIN, LEG_POLE);
-    const leg = angleOfVec({ x: ik.mid.x - root.x, y: ik.mid.y - root.y });
-    const knee = angleOfVec({ x: ik.end.x - ik.mid.x, y: ik.end.y - ik.mid.y });
+    const ik = solveTwoBoneIK(root, localTarget, THIGH, SHIN, LEG_POLE);
+    const leg = angleOf({ x: ik.mid.x - root.x, y: ik.mid.y - root.y });
+    const knee = angleOf({ x: ik.end.x - ik.mid.x, y: ik.end.y - ik.mid.y });
     const ankleLocalY = ik.end.y;
-    const toeLocalY = ankleLocalY - RIG_FOOT * Math.sin(target[2] * POSE_DEG);
+    const toeLocalY = ankleLocalY - FOOT * Math.sin(target[2] * DEG);
     return { leg, knee, foot: target[2] - knee, lowest: Math.max(ankleLocalY, toeLocalY) };
   };
 
@@ -590,10 +536,10 @@ export function keyPose(k: KeyPoseInput): JointPose {
   ): [number, number] => {
     if (target) {
       const localTarget = { x: target[0] - hipX, y: k.hipHeight + target[1] };
-      const ik = solveBone(shoulder, localTarget, RIG_UPPER_ARM, RIG_FOREARM, ARM_POLE);
+      const ik = solveTwoBoneIK(shoulder, localTarget, UPPER_ARM, FOREARM, ARM_POLE);
       return [
-        angleOfVec({ x: ik.mid.x - shoulder.x, y: ik.mid.y - shoulder.y }),
-        angleOfVec({ x: ik.end.x - ik.mid.x, y: ik.end.y - ik.mid.y }),
+        angleOf({ x: ik.mid.x - shoulder.x, y: ik.mid.y - shoulder.y }),
+        angleOf({ x: ik.end.x - ik.mid.x, y: ik.end.y - ik.mid.y }),
       ];
     }
     return fallback ?? [45, 150];
@@ -601,8 +547,8 @@ export function keyPose(k: KeyPoseInput): JointPose {
 
   const [armFront, elbowFront] = solveArm(shoulderFront, k.handFront, k.armFront);
   const [armBack, elbowBack] = solveArm(shoulderBack, k.handBack, k.armBack);
-  const fl = solveLeg(RIG_HIP_HALF, k.footFront);
-  const bl = solveLeg(-RIG_HIP_HALF, k.footBack);
+  const fl = solveLeg(HIP_WIDTH, k.footFront);
+  const bl = solveLeg(-HIP_WIDTH, k.footBack);
   // Place the hip at `hipHeight` above the ground while keeping every foot at
   // its authored ground-space height (airborne poses simply use negative y).
   const anchorRaw = Math.max(fl.lowest, bl.lowest);
@@ -629,7 +575,6 @@ export function keyPose(k: KeyPoseInput): JointPose {
 
 // --------------------------------------------------------------- Muay Thai
 
-const MT_IDLE = keyPose({ hipX: 0, hipHeight: 41.6, torsoLean: 3, head: 1, footFront: plantedFoot(9.4, -15), footBack: plantedFoot(-9.2, -17), handFront: [17, -76.5], handBack: [10.5, -78] });
 const MT_TRAIL = { trailColor: '#EF476F', trailKind: 'slash-marks' as const };
 const MT_TEEP = makeStrike({
   id: 'mt-teep',
@@ -699,7 +644,6 @@ const MT_FLYING_KNEE = makeStrike({
 
 // ---------------------------------------------------------------- Wing Chun
 
-const WC_IDLE = keyPose({ hipX: 0, hipHeight: 37.4, torsoLean: 0, head: 0, footFront: plantedFoot(6.8, 0), footBack: plantedFoot(-6.2, -3), handFront: [23, -65], handBack: [8.5, -68.5] });
 const WC_TRAIL = { trailColor: '#118AB2', trailKind: 'fist-afterimages' as const };
 const WC_CHAIN_A = makeStrike({
   id: 'chain-punch-a',
@@ -762,7 +706,6 @@ const WC_COUNTER = makeStrike({
 // ------------------------------------------------------- Hybrid styles
 
 // Kickboxing (Boxing + Taekwondo): Dutch low kick, cross and high roundhouse.
-const KB_IDLE = keyPose({ hipX: -1, hipHeight: 39.7, torsoLean: 6, head: 1, footFront: plantedFoot(12.4, -5), footBack: plantedFoot(-11, -18), handFront: [20, -70.5], handBack: [6.8, -74] });
 const KB_LOW_KICK = makeStrike({
   id: 'kb-low-kick',
   name: 'Lead Low Kick',
@@ -802,7 +745,6 @@ const KB_ROUNDHOUSE = makeStrike({
 });
 
 // Lethwei (Boxing + Muay Thai): bare-knuckle elbow, headbutt and overhand.
-const LW_IDLE = keyPose({ hipX: -0.3, hipHeight: 39, torsoLean: 9, head: 4, footFront: plantedFoot(9.8, -8), footBack: plantedFoot(-8.4, -17), handFront: [18, -72], handBack: [9, -74.5] });
 const LW_ELBOW = makeStrike({
   id: 'lw-elbow',
   name: 'Elbow Slash',
@@ -862,7 +804,6 @@ const LW_OVERHAND = makeStrike({
 });
 
 // Jeet Kune Do (Wing Chun + Taekwondo): lead intercept, rear straight, oblique kick.
-const JKD_IDLE = keyPose({ hipX: 0.4, hipHeight: 40.1, torsoLean: 4, head: 1, footFront: plantedFoot(10.6, -5), footBack: plantedFoot(-8.2, -13), handFront: [23.5, -66], handBack: [7, -70.5] });
 const JKD_JAB = makeStrike({
   id: 'jkd-jab',
   name: 'Intercepting Fist',
@@ -904,7 +845,6 @@ const JKD_KICK = makeStrike({
 // ------------------------------------------------------- Exotic styles
 
 // Dambe (Nigerian Rope-Fist): shield lead arm, rope-wrapped rear fist.
-const DAMBE_IDLE = keyPose({ hipX: 0.5, hipHeight: 40.2, torsoLean: 7, head: -3, footFront: plantedFoot(11, -4), footBack: plantedFoot(-10.2, -16), handFront: [25, -63], handBack: [-7.5, -51.5] });
 const DAMBE_TRAIL = { trailColor: '#F77F00', trailKind: 'rope-fist' as const };
 const DAMBE_ROPE_FIST = makeStrike({
   id: 'dambe-rope-fist',
@@ -944,7 +884,6 @@ const DAMBE_ROPE_RISING = makeStrike({
 });
 
 // Kalaripayattu (Indian Vital-Point Art): low snap kick, nerve palm, air split kick.
-const KALARI_IDLE = keyPose({ hipX: 0, hipHeight: 36.6, torsoLean: 2, head: 0, footFront: plantedFoot(13.2, -7), footBack: plantedFoot(-12.2, -13), handFront: [19, -65], handBack: [5.5, -69] });
 const KALARI_TRAIL = { trailColor: '#00F5D4', trailKind: 'nerve-sparks' as const };
 const KALARI_LOW_KICK = makeStrike({
   id: 'kalari-low-kick',
@@ -983,7 +922,6 @@ const KALARI_SPLIT_KICK = makeStrike({
 });
 
 // Bajiquan (Eight Extremes Fist): wide horse stance, iron fist, shoulder check, stomp.
-const BAJI_IDLE = keyPose({ hipX: 0, hipHeight: 33.6, torsoLean: 4, head: 0, footFront: plantedFoot(16, 0), footBack: plantedFoot(-15.6, 0), handFront: [18, -61], handBack: [3.5, -54] });
 const BAJI_TRAIL = { trailColor: '#E63946', trailKind: 'seismic-rings' as const };
 const BAJI_IRON_FIST = makeStrike({
   id: 'baji-iron-fist',
@@ -1024,7 +962,6 @@ const BAJI_SEISMIC_STOMP = makeStrike({
 });
 
 // Savate (French Foot-Fighting): low sweep, fouette whip, chasse thrust.
-const SAVATE_IDLE = keyPose({ hipX: -0.8, hipHeight: 41, torsoLean: -4, head: 4, footFront: plantedFoot(12, -8), footBack: plantedFoot(-11, -18), handFront: [20.5, -66], handBack: [7.5, -74] });
 const SAVATE_TRAIL = { trailColor: '#3A86FF', trailKind: 'whip-arc' as const };
 const SAVATE_COUP_BAS = makeStrike({
   id: 'savate-coup-bas',
@@ -1064,7 +1001,6 @@ const SAVATE_CHASSE = makeStrike({
 });
 
 // Ditangquan (Ground-Tumbling Boxing): hand-plant drop, rolling sweep, scissor kick.
-const DITANG_IDLE = keyPose({ hipX: -1, hipHeight: 31.2, torsoLean: 26, head: 4, footFront: plantedFoot(12.8, -4), footBack: plantedFoot(-11.2, -12), handFront: [18.5, -45.5], handBack: [8, -47] });
 const DITANG_TRAIL = { trailColor: '#8338EC', trailKind: 'scissor-arcs' as const };
 const DITANG_DROP = makeStrike({
   id: 'ditang-drop',
@@ -1104,7 +1040,6 @@ const DITANG_SCISSOR = makeStrike({
 });
 
 // Panantukan (Filipino Limb Destruction): hammer fist, elbow chop, low shin kick.
-const PAN_IDLE = keyPose({ hipX: -0.6, hipHeight: 38.2, torsoLean: 13, head: -3, footFront: plantedFoot(9.6, -4), footBack: plantedFoot(-8.4, -13), handFront: [19.5, -65.5], handBack: [8.5, -65] });
 const PAN_TRAIL = { trailColor: '#FFBE0B', trailKind: 'hammer-strikes' as const };
 const PAN_HAMMER_FIST = makeStrike({
   id: 'pan-hammer-fist',
@@ -1143,7 +1078,6 @@ const PAN_LOW_KICK = makeStrike({
 
 // --------------------------------------------------------------- Karate (Shotokan / Kyokushin Blitz)
 
-const KARATE_IDLE = keyPose({ hipX: 0, hipHeight: 35.8, torsoLean: 5, head: 0, footFront: plantedFoot(15.2, 0), footBack: plantedFoot(-13.4, 0), handFront: [24.5, -63.5], handBack: [8.2, -51.5] });
 const KARATE_OI_ZUKI = makeStrike({
   id: 'karate-oi-zuki',
   name: 'Lunging Jab (Oi-Zuki)',
@@ -1197,7 +1131,6 @@ const KARATE_MAE_GERI = makeStrike({
 
 // --------------------------------------------------------------- Judo / Grappling
 
-const JUDO_IDLE = keyPose({ hipX: -2.2, hipHeight: 32.8, torsoLean: 16, head: 2, footFront: plantedFoot(11.6, 0), footBack: plantedFoot(-9.8, 0), handFront: [21.5, -57], handBack: [15, -61] });
 const JUDO_SNAP_DOWN = makeStrike({
   id: 'judo-snap-down',
   name: 'Collar-Tie Snap Down',
@@ -1264,7 +1197,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Attack Speed (permanent).',
       black: 'Black belt: max combo cap doubles to +160% Attack Speed.',
     },
-    idle: BOXING_IDLE,
     strikes: [BOXING_JAB, BOXING_CROSS, BOXING_LEAD_HOOK, BOXING_REAR_UPPERCUT],
     specials: { hook: BOXING_HOOK, counter: BOXING_JAB },
   },
@@ -1292,7 +1224,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +15% Global Crit Damage (permanent).',
       black: 'Black belt: every 4th attack is a 360° Tornado Kick that hits twice.',
     },
-    idle: TKD_IDLE,
     strikes: [TKD_LEAD_ROUNDHOUSE, TKD_SIDE_KICK, TKD_AXE_KICK],
     specials: { tornado: TKD_TORNADO, counter: TKD_LEAD_ROUNDHOUSE },
   },
@@ -1320,7 +1251,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +15% Global Base Attack Power (permanent).',
       black: 'Black belt: Bleed stacks without limit and can critically strike.',
     },
-    idle: MT_IDLE,
     strikes: [MT_TEEP, MT_SWITCH_ROUNDHOUSE, MT_ELBOW_SLASH, MT_CLINCH_KNEE],
     specials: { flyingKnee: MT_FLYING_KNEE, counter: MT_ELBOW_SLASH },
   },
@@ -1349,7 +1279,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Evasion & Parry Chance (permanent).',
       black: 'Black belt: parry chance rises to 60% and counter-kills grant +50% Gold.',
     },
-    idle: WC_IDLE,
     strikes: [WC_CHAIN_A, WC_CHAIN_B, WC_PAK_SAO_PALM, WC_LOW_SIDE_KICK],
     specials: { counter: WC_COUNTER },
   },
@@ -1377,7 +1306,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Base Attack Power (permanent).',
       black: 'Black belt: max combo cap doubles to +160% Attack Speed.',
     },
-    idle: KARATE_IDLE,
     strikes: [KARATE_OI_ZUKI, KARATE_GYAKU_ZUKI, KARATE_LOW_KICK, KARATE_MAE_GERI],
     specials: { counter: KARATE_OI_ZUKI },
   },
@@ -1405,7 +1333,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Base Attack Power (permanent).',
       black: 'Black belt: throw launch distance +60% (45px to 72px).',
     },
-    idle: JUDO_IDLE,
     strikes: [JUDO_SNAP_DOWN, JUDO_FOOT_SWEEP, JUDO_HIP_TOSS],
     specials: { counter: JUDO_SNAP_DOWN },
   },
@@ -1441,7 +1368,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Attack Speed (permanent).',
       black: 'Black belt: combo cap rises to +160% Attack Speed.',
     },
-    idle: KB_IDLE,
     strikes: [KB_LOW_KICK, KB_CROSS, KB_ROUNDHOUSE],
     specials: { counter: KB_CROSS },
   },
@@ -1476,7 +1402,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +15% Global Attack Power (permanent).',
       black: 'Black belt: bleed stacks without limit and can critically strike.',
     },
-    idle: LW_IDLE,
     strikes: [LW_ELBOW, LW_HEADBUTT, LW_OVERHAND],
     specials: { headbutt: LW_HEADBUTT_STUN, counter: LW_ELBOW },
   },
@@ -1512,7 +1437,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Global Evasion & Parry Chance (permanent).',
       black: 'Black belt: parry chance rises to 60% and counter-kills grant +50% Gold.',
     },
-    idle: JKD_IDLE,
     strikes: [JKD_JAB, JKD_CROSS, JKD_KICK],
     specials: { counter: JKD_JAB },
   },
@@ -1542,7 +1466,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +5% Armor Pierce for every style (permanent).',
       black: 'Black belt: Rope-Fist launch distance +60% (70 px to 112 px).',
     },
-    idle: DAMBE_IDLE,
     strikes: [DAMBE_ROPE_FIST, DAMBE_ROPE_HOOK, DAMBE_ROPE_RISING],
     specials: { counter: DAMBE_ROPE_FIST },
   },
@@ -1571,7 +1494,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +5% Crit Chance for every style (permanent).',
       black: 'Black belt: nerve-strike paralysis chance rises to 40%.',
     },
-    idle: KALARI_IDLE,
     strikes: [KALARI_LOW_KICK, KALARI_NERVE_PALM, KALARI_SPLIT_KICK],
     specials: { counter: KALARI_NERVE_PALM },
   },
@@ -1600,7 +1522,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Attack Power for every style (permanent).',
       black: 'Black belt: seismic stomp damage 100% becomes 150%.',
     },
-    idle: BAJI_IDLE,
     strikes: [BAJI_IRON_FIST, BAJI_SHOULDER_CHECK, BAJI_SEISMIC_STOMP],
     specials: { stomp: BAJI_SEISMIC_STOMP, counter: BAJI_SHOULDER_CHECK },
   },
@@ -1629,7 +1550,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +5 px Reach for every style (permanent).',
       black: 'Black belt: bonus damage vs fast enemies rises from +150% to +200%.',
     },
-    idle: SAVATE_IDLE,
     strikes: [SAVATE_COUP_BAS, SAVATE_FOUETTE, SAVATE_CHASSE],
     specials: { counter: SAVATE_FOUETTE },
   },
@@ -1658,7 +1578,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +5% Evasion for every style (permanent).',
       black: 'Black belt: guaranteed crits vs knocked or slowed targets deal +50% crit damage.',
     },
-    idle: DITANG_IDLE,
     strikes: [DITANG_DROP, DITANG_SWEEP, DITANG_SCISSOR],
     specials: { counter: DITANG_DROP },
   },
@@ -1687,7 +1606,6 @@ export const STYLES: MartialStyle[] = [
       green: 'Green belt: +10% Gold gain for every style (permanent).',
       black: 'Black belt: each weaken stack is -20% instead of -15%.',
     },
-    idle: PAN_IDLE,
     strikes: [PAN_HAMMER_FIST, PAN_ELBOW_CHOP, PAN_LOW_KICK],
     specials: { counter: PAN_HAMMER_FIST },
   },
@@ -1698,6 +1616,4 @@ export const STYLE_BY_ID = Object.fromEntries(STYLES.map((style) => [style.id, s
   MartialStyle
 >;
 
-export const BASE_STYLES = STYLES.filter((style) => !style.hybrid && !style.exotic);
 export const HYBRID_STYLES = STYLES.filter((style) => style.hybrid);
-export const EXOTIC_STYLES = STYLES.filter((style) => style.exotic);
