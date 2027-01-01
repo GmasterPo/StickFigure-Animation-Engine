@@ -6,7 +6,8 @@ packaged for Android with Capacitor. Mobile portrait first.
 - **Top 40%** — HTML5 Canvas combat lane: fixed hero at ~30% from the left, three
   parallax layers, enemies sliding in from the right. Scrolling stops in `COMBAT`.
 - **Bottom 60%** — thumb-friendly idle panel with Gold / Wave / DPS on top and
-  **Upgrades**, **Styles** and **Weapons** tabs.
+  a main menu: **Upgrades** (sub menu with **Upgrades**, **Styles**, **Weapons**
+  and **Dojo**), **Challenge Master** and **Settings** tabs.
 - **Procedural rig** — every stick figure is drawn from joint coordinates
   (head, neck, shoulders, elbows, hands, hips, knees, feet). No sprite sheets are
   used at runtime.
