@@ -1569,6 +1569,8 @@ function floatColor(kind: FloatKind): string {
       return '#f0abfc';
     case 'advantage':
       return '#ffe066';
+    case 'hurt':
+      return '#fb7185';
     default:
       return '#f8fafc';
   }
@@ -2119,9 +2121,65 @@ export class CombatRenderer {
       ctx2.fill();
       ctx2.restore();
     }
+    // Player health bar above the hero's head.
+    this.drawHeroHud(view, heroX, hipScreenY - 82 * rigScale);
     if (this.poseGuides) {
       this.drawPoseGuides(rig, heroX, groundY, rigScale, style, weapon, activeWeaponStrike, activeStrike);
     }
+  }
+
+  /** Player HP bar above the hero: green fill, red hit flash, pulsing at low health. */
+  private drawHeroHud(view: GameView, x: number, headTop: number): void {
+    const { ctx } = this;
+    const ui = Math.max(0.85, Math.min(1.25, this.height / 320));
+    const w = 64 * ui;
+    const h = 7 * ui;
+    const y = headTop - 14 * ui;
+    const hpMax = Math.max(1, view.hero.hpMax);
+    const ratio = Math.max(0, Math.min(1, view.hero.hp / hpMax));
+    const low = ratio <= 0.3;
+    const hit = view.hero.flinch > 0.55;
+    const pulse = low ? 0.75 + 0.25 * Math.sin(view.time * 10) : 1;
+
+    ctx.save();
+    roundRect(ctx, x - w / 2, y, w, h, h / 2);
+    ctx.fillStyle = 'rgba(6, 10, 20, 0.78)';
+    ctx.fill();
+    if (ratio > 0) {
+      const grad = ctx.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
+      if (hit) {
+        grad.addColorStop(0, '#f87171');
+        grad.addColorStop(1, '#fecaca');
+      } else if (low) {
+        grad.addColorStop(0, '#ef4444');
+        grad.addColorStop(1, '#fb923c');
+      } else {
+        grad.addColorStop(0, '#22c55e');
+        grad.addColorStop(1, '#5eead4');
+      }
+      ctx.globalAlpha = pulse;
+      roundRect(ctx, x - w / 2 + 1, y + 1, Math.max(2, (w - 2) * ratio), h - 2, (h - 2) / 2);
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.globalAlpha = 1;
+    }
+    roundRect(ctx, x - w / 2, y, w, h, h / 2);
+    ctx.strokeStyle = 'rgba(200, 220, 255, 0.4)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    // HP value above the bar.
+    ctx.font = `800 ${Math.round(7.5 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'bottom';
+    ctx.lineJoin = 'round';
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(4, 7, 15, 0.8)';
+    const label = `HP ${Math.ceil(view.hero.hp)}/${Math.round(hpMax)}`;
+    ctx.strokeText(label, x, y - 2.5 * ui);
+    ctx.fillStyle = hit ? '#fecaca' : low ? '#fca5a5' : '#bbf7d0';
+    ctx.fillText(label, x, y - 2.5 * ui);
+    ctx.restore();
   }
 
   /**
@@ -2790,7 +2848,7 @@ export class CombatRenderer {
     for (const f of view.floats) {
       const alpha = clamp01((f.life / f.maxLife) * 2.2);
       if (alpha <= 0) continue;
-      const small = f.kind === 'bleed' || f.kind === 'info' || f.kind === 'splash';
+      const small = f.kind === 'bleed' || f.kind === 'info' || f.kind === 'splash' || f.kind === 'hurt';
       const size =
         f.kind === 'crit' || f.kind === 'execute' || f.kind === 'counter'
           ? 21 * ui

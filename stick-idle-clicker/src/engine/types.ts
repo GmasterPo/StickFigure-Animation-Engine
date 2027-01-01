@@ -19,6 +19,9 @@ export interface HeroView {
   /** Seconds left on the Fresh Stance attack-speed burst after a style switch. */
   freshStance: number;
   freshStanceDuration: number;
+  /** Current hero health (enemy hits deal a share of hpMax). */
+  hp: number;
+  hpMax: number;
 }
 
 export interface EnemyAttackView {
@@ -107,7 +110,8 @@ export type FloatKind =
   | 'reflect'
   | 'counter'
   | 'gem'
-  | 'advantage';
+  | 'advantage'
+  | 'hurt';
 
 /** 5-wave Combat Zone state for the canvas tint and quick-swap UI. */
 export interface ZoneView {

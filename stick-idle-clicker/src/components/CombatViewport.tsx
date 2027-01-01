@@ -16,11 +16,11 @@ let activeViewportFrame = 0;
  * strokes stay crisp on high-DPI phones. One requestAnimationFrame loop drives
  * the engine and the renderer.
  *
- * Canvas handles: Stage Boss HUD (health bar, timer, telegraph ring, warning
- * mark), the 5-wave Combat Zone tint + "ZONE SHIFT" banner, and the
- * ADVANTAGE / FRESH STANCE / ADAPTED status chips. This component adds the
- * HTML overlays: the Quick-Swap style dock at the bottom edge and the
- * "Challenge Boss" button while Auto-Farm is active.
+ * Canvas handles: the player HP bar above the hero, Stage Boss HUD (health bar,
+ * timer, telegraph ring, warning mark), the 5-wave Combat Zone tint + "ZONE
+ * SHIFT" banner, and the ADVANTAGE / FRESH STANCE / ADAPTED status chips. This
+ * component adds the HTML overlays: the Quick-Swap style dock at the bottom
+ * edge and the "Challenge Boss" button while Auto-Farm is active.
  */
 export function CombatViewport() {
   const wrapRef = useRef<HTMLDivElement>(null);

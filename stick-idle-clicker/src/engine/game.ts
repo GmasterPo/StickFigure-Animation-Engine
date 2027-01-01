@@ -11,7 +11,7 @@ import {
   isBossWave,
   type BossId,
 } from '../data/bosses';
-import { ENEMY_BY_ID, type EnemyArchetype, type EnemyId } from '../data/enemies';
+import { ENEMY_BY_ID, enemyStrike, type EnemyArchetype, type EnemyAttackPattern, type EnemyId } from '../data/enemies';
 import {
   DOJO_GEMS,
   canAffordExotic,
@@ -202,10 +202,14 @@ export interface MasteryInfo {
 }
 
 interface EnemyAttackState {
+  pattern: EnemyAttackPattern;
+  stepIndex: number;
   strike: StrikeDef;
   elapsed: number;
   progress: number;
   hit: boolean;
+  /** Delay before the next pattern step starts (seconds). */
+  gap: number;
 }
 
 interface EnemyState {
@@ -307,6 +311,8 @@ export class GameEngine {
   private primaryCorpse: EnemyState | null = null;
   private nextEnemyUid = 1;
   private hero: HeroState = { attack: null, tapAnim: 0, flinch: 0, counterAnim: 0, strikeIndex: 0 };
+  /** Current hero health (enemy hits deal a share of BALANCE.baseHeroHp). */
+  private heroHp: number = BALANCE.baseHeroHp;
 
   private attackCooldown = 0;
   private spawnTimer = 0.2;
@@ -773,6 +779,11 @@ export class GameEngine {
 
   private updateRunning(dt: number): void {
     this.scroll += BALANCE.scrollSpeed * dt;
+    // Out-of-combat recovery between waves.
+    this.heroHp = Math.min(
+      BALANCE.baseHeroHp,
+      this.heroHp + BALANCE.baseHeroHp * BALANCE.heroRunRegenPerSecond * dt,
+    );
     if (this.enemies.length === 0) {
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0) this.spawnSquad();
@@ -973,28 +984,65 @@ export class GameEngine {
       return;
     }
 
-    // Primary enemy counter-attacks.
+    // Primary enemy attack patterns (multi-step combos selected from player combat data).
     if (attacker.stunTimer > 0) return;
     if (!attacker.attack) {
       attacker.attackCooldown -= dt;
       if (attacker.attackCooldown <= 0) {
-        const strikes = attacker.archetype.strikes;
-        const strike = strikes[Math.floor(Math.random() * strikes.length)];
-        attacker.attack = { strike, elapsed: 0, progress: 0, hit: false };
+        const pattern = this.chooseEnemyPattern(attacker);
+        attacker.attack = {
+          pattern,
+          stepIndex: 0,
+          strike: enemyStrike(attacker.archetype, pattern.steps[0].strike),
+          elapsed: 0,
+          progress: 0,
+          hit: false,
+          gap: 0,
+        };
       }
-    } else {
-      const a = attacker.attack;
-      a.elapsed += dt;
-      a.progress = Math.min(1, a.elapsed / Math.max(0.05, a.strike.duration));
-      if (!a.hit && a.progress >= a.strike.hitAt) {
-        a.hit = true;
-        this.enemyStrikeLands(attacker, a.strike);
+      return;
+    }
+    const a = attacker.attack;
+    if (a.gap > 0) {
+      // Between combo steps: hold the recovery pose, then start the next strike.
+      a.gap = Math.max(0, a.gap - dt);
+      if (a.gap <= 0) {
+        a.strike = enemyStrike(attacker.archetype, a.pattern.steps[a.stepIndex].strike);
+        a.elapsed = 0;
+        a.progress = 0;
+        a.hit = false;
       }
-      if (a.progress >= 1) {
-        attacker.attack = null;
+      return;
+    }
+    a.elapsed += dt;
+    a.progress = Math.min(1, a.elapsed / Math.max(0.05, a.strike.duration));
+    if (!a.hit && a.progress >= a.strike.hitAt) {
+      a.hit = true;
+      this.enemyStrikeLands(attacker, a.strike);
+      // A knockout clears the lane and returns to RUNNING; stop this attack loop.
+      if (this.phase !== 'COMBAT' || attacker.dying) return;
+    }
+    if (a.progress >= 1) {
+      const nextIndex = a.stepIndex + 1;
+      if (nextIndex < a.pattern.steps.length) {
+        const nextGap = Math.max(0, a.pattern.steps[nextIndex].gap ?? 0.16);
+        a.stepIndex = nextIndex;
+        if (nextGap > 0) {
+          a.gap = nextGap;
+          a.progress = 1;
+        } else {
+          a.gap = 0;
+          a.strike = enemyStrike(attacker.archetype, a.pattern.steps[nextIndex].strike);
+          a.elapsed = 0;
+          a.progress = 0;
+          a.hit = false;
+        }
+      } else {
         // Panantukan weaken slows enemy attacks: interval grows with each stack.
+        attacker.attack = null;
         attacker.attackCooldown =
           attacker.archetype.attackInterval *
+          (a.pattern.cooldownMult ?? 1) *
           (1 + attacker.weakenStackValue * attacker.weakenStacks) *
           (0.85 + Math.random() * 0.35);
       }
@@ -1093,8 +1141,9 @@ export class GameEngine {
         enc.heroStun = 0;
         this.spawnFloat(hitX, -104, 'DODGE', 'info');
       } else {
-        this.hero.flinch = 1;
         this.spawnFloat(hitX, -104, events.earlyTap ? 'GRAZED · STUN -50%' : 'STUNNED!', 'info');
+        this.damageHero(BALANCE.baseHeroHp * BALANCE.bossHeavyHitFraction);
+        if (this.phase !== 'COMBAT') return;
       }
     }
 
@@ -1161,6 +1210,11 @@ export class GameEngine {
   }
 
   private finishWave(): void {
+    // Clearing a wave heals a share of hero HP.
+    this.heroHp = Math.min(
+      BALANCE.baseHeroHp,
+      this.heroHp + BALANCE.baseHeroHp * BALANCE.heroWaveHealFraction,
+    );
     this.enemies = [];
     this.hero.attack = null;
     this.tornadoPending = false;
@@ -1779,16 +1833,20 @@ export class GameEngine {
       return;
     }
 
-    this.hero.flinch = 1;
     this.shake = Math.min(1, this.shake + 0.18);
     this.spawnSparks(hitX, hitY, 4, '#f87171', 90);
 
-    // Twin Tonfas + Muay Thai: reflect 25% of the melee damage taken back to the attacker.
-    // The hero has no HP pool, so the taken hit is nominal: 12% of the attacker's max HP
-    // (18% for heavy strikes).
+    // Panantukan weaken reduces the attacker's damage per stack (down to 25%).
+    const weakenMult = Math.max(WEAKEN_MIN_MULT, 1 - enemy.weakenStackValue * enemy.weakenStacks);
+    // Enemy hit damage is a share of hero max HP, scaled by the strike's own
+    // damage data, the heavy flag and weaken. Parry/evasion already avoided the hit above.
+    const heavyMult = strike.heavy ? BALANCE.enemyHeavyHitMult : 1;
+    const damage = BALANCE.baseHeroHp * BALANCE.enemyHitFraction * strike.damageMult * heavyMult * weakenMult;
+    this.damageHero(damage);
+
+    // Twin Tonfas + Muay Thai: reflect 25% of a nominal melee hit based on the
+    // attacker's max HP (12%, 18% for heavy strikes) back to the attacker.
     if (stats.synergy !== null && stats.weapon.id === 'tonfas' && !enemy.dying) {
-      // Panantukan weaken reduces the attacker's damage per stack (down to 25%).
-      const weakenMult = Math.max(WEAKEN_MIN_MULT, 1 - enemy.weakenStackValue * enemy.weakenStacks);
       const nominal = enemy.hpMax
         .mul(TONFA_HIT_FRACTION)
         .mul(strike.heavy ? 1.5 : 1)
@@ -1797,6 +1855,67 @@ export class GameEngine {
       this.spawnFloat(Math.max(14, enemy.distance - 4), -92, 'REFLECT', 'reflect');
       this.applyDamage(enemy, reflected, { kind: 'reflect', passive: true });
     }
+  }
+
+  /**
+   * Pick the next attack pattern from the archetype's list using the hero's
+   * relevant combat data: high parry/evasion favors multi-hit combos, low hero
+   * HP favors finishers, and a slow or mid-strike hero favors fast patterns.
+   */
+  private chooseEnemyPattern(enemy: EnemyState): EnemyAttackPattern {
+    const patterns = enemy.archetype.patterns;
+    if (patterns.length <= 1) return patterns[0];
+    const stats = this.cachedStats;
+    const avoidance = stats.parryChance + stats.evasionChance;
+    const hpRatio = this.heroHp / Math.max(1, BALANCE.baseHeroHp);
+    const heroCommitted = this.hero.attack !== null;
+    const slowHero = this.effectiveInterval() >= 0.7 || heroCommitted;
+    const scored = patterns.map((pattern) => {
+      let weight = pattern.weight;
+      const tags = pattern.tags ?? [];
+      if (avoidance >= 0.35 && tags.includes('combo')) weight *= 2;
+      if (hpRatio <= 0.4 && tags.includes('finisher')) weight *= 2;
+      if (slowHero && tags.includes('fast')) weight *= 1.6;
+      return { pattern, weight };
+    });
+    const total = scored.reduce((sum, item) => sum + item.weight, 0);
+    let roll = Math.random() * total;
+    for (const item of scored) {
+      roll -= item.weight;
+      if (roll <= 0) return item.pattern;
+    }
+    return scored[scored.length - 1].pattern;
+  }
+
+  /** Apply enemy hit damage to the hero's HP pool (flinch, number and knockout). */
+  private damageHero(rawDamage: number): void {
+    if (this.phase !== 'COMBAT' || rawDamage <= 0) return;
+    const damage = Math.max(1, Math.round(rawDamage));
+    this.heroHp = Math.max(0, this.heroHp - damage);
+    this.hero.flinch = 1;
+    this.spawnFloat(16, -108, `-${damage}`, 'hurt');
+    this.spawnSparks(0, -58, 5, '#fb7185', 120);
+    if (this.heroHp <= 0) this.knockoutHero();
+  }
+
+  /** Hero HP reached 0: heal up, clear the lane and restart the current wave. */
+  private knockoutHero(): void {
+    const hadBoss = this.bossRuntime !== null || this.isBossActive();
+    this.heroHp = BALANCE.baseHeroHp;
+    this.enemies = [];
+    this.corpses = [];
+    this.primaryCorpse = null;
+    this.hero.attack = null;
+    this.hero.flinch = 1;
+    this.tornadoPending = false;
+    this.counterBurstLeft = 0;
+    this.bossRuntime = null;
+    if (hadBoss) this.emitEvent({ type: 'bossEnd' });
+    this.phase = 'RUNNING';
+    this.spawnTimer = 0.8;
+    this.shake = Math.min(1, this.shake + 0.5);
+    this.banner = { text: `K.O. · WAVE ${this.wave} RETRY`, time: 0, duration: BALANCE.waveBannerSeconds };
+    this.notify();
   }
 
   private fireCounterHit(): void {
@@ -2351,6 +2470,7 @@ export class GameEngine {
     this.floats = [];
     this.particles = [];
     this.hero = { attack: null, tapAnim: 0, flinch: 0, counterAnim: 0, strikeIndex: 0 };
+    this.heroHp = BALANCE.baseHeroHp;
     this.boxingCombo = 0;
     this.comboUid = 0;
     this.boxingHitCount = 0;
@@ -2609,6 +2729,8 @@ export class GameEngine {
         counterDuration: COUNTER_ANIM_DURATION,
         freshStance: this.freshStanceTimer,
         freshStanceDuration: FRESH_STANCE_SECONDS,
+        hp: this.heroHp,
+        hpMax: BALANCE.baseHeroHp,
       },
       enemies,
       corpses,

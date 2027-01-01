@@ -70,7 +70,8 @@ src/
    keeps the style's keyframe strikes). Signature body attacks keep their body
    pose while the weapon keyframes drive the arms, with a coloured motion trail
    during IMPACT;
-   the lead enemy throws telegraphed attacks that can be evaded or parried.
+   the lead enemy runs multi-step attack patterns selected from the hero's combat data;
+   landed hits reduce the hero HP bar and can be evaded or parried.
 3. `DYING`: when the lead enemy reaches 0 HP it is launched off the right edge
    with knockback physics while the rest of the squad keeps approaching. When the
    corpse leaves, the next enemy steps up (retriggering "engage" effects); when no
@@ -79,6 +80,29 @@ src/
    own cooldown, independent from the auto-attack timer.
 5. Crits and heavy hits trigger a 30 ms hit-stop and screen shake; damage, splash,
    bleed, parry, stun and gold numbers float up as text.
+
+## Player health & enemy attack patterns
+
+- **Player health bar:** the hero has a 100 HP pool (`BALANCE.baseHeroHp`) drawn
+  above the hero on the canvas with the current `HP x/100` value. Enemy hits
+  flash the bar red and float a red damage number. Clearing a wave restores 25%
+  HP (boss auto-farm loops included) and walking between waves regenerates 5%
+  HP per second. At 0 HP the hero is knocked out: the lane clears, the current
+  wave restarts after a short delay, and HP resets to full. Hero HP is run state,
+  so no save schema change is needed and old saves keep working.
+- **Enemy attack patterns** (`src/data/enemies.ts` `patterns`): every archetype
+  has several multi-step patterns built from its strikes (single strikes, fast
+  jabs, double/triple combos, heavy finishers) with per-step gaps and cooldown
+  multipliers. Pattern selection reads the hero's relevant combat data: high
+  parry + evasion chance favors `combo` patterns, hero HP at or below 40%
+  favors `finisher` patterns, and a slow effective attack interval or a hero
+  mid-strike favors `fast` patterns.
+- **Enemy hit damage:** each landed strike deals a share of hero max HP
+  (`BALANCE.enemyHitFraction` 7.5% × strike `damageMult`, ×1.6 when the strike
+  is `heavy`, reduced by Panantukan weaken stacks down to 25%). Stage Boss
+  telegraphed heavies deal 22% hero max HP. Wing Chun parry, global evasion,
+  Ditangquan tumble evade, Twin Tonfas reflect and Panantukan weaken all apply
+  to these hits.
 
 ## Economy
 
