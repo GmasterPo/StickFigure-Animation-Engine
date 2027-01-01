@@ -1910,7 +1910,7 @@ export class GameEngine {
     if (this.heroHp <= 0) this.knockoutHero();
   }
 
-  /** Hero HP reached 0: heal up, clear the lane and restart the current wave. */
+  /** Hero HP reached 0: heal up, clear the lane and retry the wave (or auto-farm after a boss KO). */
   private knockoutHero(): void {
     const hadBoss = this.bossRuntime !== null || this.isBossActive();
     this.heroHp = BALANCE.baseHeroHp;
@@ -1922,11 +1922,22 @@ export class GameEngine {
     this.tornadoPending = false;
     this.counterBurstLeft = 0;
     this.bossRuntime = null;
-    if (hadBoss) this.emitEvent({ type: 'bossEnd' });
     this.phase = 'RUNNING';
     this.spawnTimer = 0.8;
     this.shake = Math.min(1, this.shake + 0.5);
-    this.banner = { text: `K.O. · WAVE ${this.wave} RETRY`, time: 0, duration: BALANCE.waveBannerSeconds };
+    if (hadBoss) {
+      // A Stage Boss knockout drops the lane into Auto-Farm on the previous wave
+      // so an AFK hero never loops on a boss it cannot counter.
+      this.emitEvent({ type: 'bossEnd' });
+      this.bossFallback = { farmWave: autoFarmWaveFor(this.wave), bossWave: this.wave };
+      this.banner = {
+        text: `K.O. · AUTO-FARM WAVE ${this.bossFallback.farmWave}`,
+        time: 0,
+        duration: BALANCE.waveBannerSeconds * 1.5,
+      };
+    } else {
+      this.banner = { text: `K.O. · WAVE ${this.wave} RETRY`, time: 0, duration: BALANCE.waveBannerSeconds };
+    }
     this.notify();
   }
 

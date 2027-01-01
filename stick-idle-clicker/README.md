@@ -101,7 +101,7 @@ src/
 - **Enemy hit damage:** each landed strike deals a share of hero max HP
   (`BALANCE.enemyHitFraction` 9% × strike `damageMult`, ×1.6 when the strike
   is `heavy`, reduced by Panantukan weaken stacks down to 25%). Stage Boss
-  telegraphed heavies deal 25% hero max HP. Wing Chun parry, global evasion,
+  telegraphed heavies deal 40% hero max HP. Wing Chun parry, global evasion,
   Ditangquan tumble evade, Twin Tonfas reflect and Panantukan weaken all apply
   to these hits.
 
@@ -279,10 +279,11 @@ slides in at 1.75x scale with thicker strokes and flowing headband trails. A
 Boss Health Bar and a 35-second countdown timer sit across the top of the
 combat canvas (`src/canvas/renderer.ts`, data in `src/data/bosses.ts`).
 
-- **Auto-Farm fallback:** if the 35-second timer runs out, the boss escapes and
-the lane farms `Wave - 1` in an auto-loop. A glowing **Challenge Boss** button
-appears in the Combat Viewport (`src/components/CombatViewport.tsx`) to retry
-with a fresh timer, so idle players never get soft-locked.
+- **Auto-Farm fallback:** if the 35-second timer runs out or the hero is knocked
+out by the Stage Boss, the boss escapes and the lane farms `Wave - 1` in an
+auto-loop. A glowing **Challenge Boss** button appears in the Combat Viewport
+(`src/components/CombatViewport.tsx`) to retry with a fresh timer, so idle
+players never get soft-locked.
 - **Boss rewards:** 5x standard Gold, 3x Style XP and a 25% chance to drop
 Dojo Gems. Gems are credited to `DOJO_GEMS` in `src/data/monetization.ts` and
 saved in `SaveData.dojoGems` (save v5).

@@ -23,6 +23,7 @@ import {
   bossTierForWave,
   type BossId,
 } from '../data/bosses';
+import { TAEKWONDO_COUNTER_DAMAGE_MULT } from '../data/styles';
 import { enemyHpForWave, goldForWave } from './combat';
 import { xpForKill } from './mastery';
 import type { PlayerStats } from './stats';
@@ -239,7 +240,6 @@ export function rollBossGemDrop(wave: number, rng: () => number = Math.random): 
 
 /** Perfect Counter damage: 5x damage (Taekwondo 8x) as a guaranteed critical hit. */
 export function bossCounterDamage(stats: PlayerStats): Decimal {
-  return stats.damage
-    .mul(stats.style.counterDamageMult ?? BOSS_COUNTER_DAMAGE_MULT)
-    .mul(stats.critDamage);
+  const counterMult = stats.style.id === 'taekwondo' ? TAEKWONDO_COUNTER_DAMAGE_MULT : BOSS_COUNTER_DAMAGE_MULT;
+  return stats.damage.mul(counterMult).mul(stats.critDamage);
 }

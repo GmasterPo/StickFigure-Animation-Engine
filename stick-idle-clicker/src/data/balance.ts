@@ -21,8 +21,8 @@ export const BALANCE = {
   enemyHitFraction: 0.09,
   /** Extra hit-damage multiplier for heavy enemy strikes. */
   enemyHeavyHitMult: 1.6,
-  /** Stage Boss telegraphed heavy hit as a fraction of hero max HP. */
-  bossHeavyHitFraction: 0.25,
+  /** Stage Boss telegraphed heavy hit as a fraction of hero max HP (40 HP). */
+  bossHeavyHitFraction: 0.4,
 
   // Enemy scaling per wave.
   baseEnemyHp: 25,

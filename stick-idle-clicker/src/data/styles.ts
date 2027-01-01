@@ -222,8 +222,6 @@ export interface MartialStyle {
   trailKind: TrailKind;
   trailLabel: string;
   attackDamageMult: number;
-  /** Style-specific Perfect Counter damage multiplier (defaults to BOSS_COUNTER_DAMAGE_MULT). */
-  counterDamageMult?: number;
   /** Fraction of enemy shield/armor that is ignored (Muay Thai = 0.6). */
   armorPierce: number;
   /** Wing Chun only: parry chances. */
@@ -383,6 +381,9 @@ const BOXING_REAR_UPPERCUT = makeStrike({
 });
 
 // --------------------------------------------------------------- Taekwondo
+
+/** Taekwondo Perfect Counter damage multiplier (other styles use BOSS_COUNTER_DAMAGE_MULT). */
+export const TAEKWONDO_COUNTER_DAMAGE_MULT = 8;
 
 // Three-kick chain: Lead Roundhouse -> Side Kick -> Axe Kick. Each kick starts
 // from a knee chamber, pivots the planted support foot and leans the torso back.
@@ -1216,7 +1217,6 @@ export const STYLES: MartialStyle[] = [
     trailKind: 'crescent-arc',
     trailLabel: 'Crescent kick arcs',
     attackDamageMult: 1.5,
-    counterDamageMult: 8,
     armorPierce: 0,
     accent: '#06D6A0',
     passiveName: 'Knockback Cleave',
