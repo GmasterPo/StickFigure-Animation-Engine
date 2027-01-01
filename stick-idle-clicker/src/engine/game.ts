@@ -6,6 +6,7 @@ import {
   BOSS_COUNTER_HITSTOP,
   BOSS_COUNTER_STAGGER,
   BOSS_SCALE,
+  BOSS_STUN_IMMUNITY_SECONDS,
   BOSS_TIMER_SECONDS,
   bossIdForWave,
   isBossWave,
@@ -1112,6 +1113,17 @@ export class GameEngine {
     if (!enc || enc.id !== bossEnemy.boss) return;
     // The boss has no normal attacks: every attack is a telegraphed heavy.
     bossEnemy.attack = null;
+    // Stage Boss poise: a stun cannot refresh while active, and recovering from
+    // any stun (including a Perfect Counter stagger) grants a short immunity
+    // window so micro-stuns cannot lock the heavy attack out.
+    if (bossEnemy.stunTimer > 0) {
+      enc.wasStunned = true;
+    } else if (enc.wasStunned) {
+      enc.wasStunned = false;
+      enc.stunCooldown = BOSS_STUN_IMMUNITY_SECONDS;
+    } else {
+      enc.stunCooldown = Math.max(0, enc.stunCooldown - dt);
+    }
     const stats = this.cachedStats;
     const events = tickBossEncounter(enc, dt, bossEnemy.stunTimer <= 0 && enc.heroStun <= 0);
 
@@ -2016,9 +2028,18 @@ export class GameEngine {
       this.shake = Math.min(1, this.shake + (isCrit ? 0.55 : 0.28));
     }
     if (opts.stun) {
-      enemy.stunTimer = opts.stunSeconds ?? HOOK_STUN;
-      enemy.attack = null;
-      this.spawnFloat(enemy.distance, -88, 'STUN', 'info');
+      // Stage Boss poise: ignore stuns while stunned, during the post-stun
+      // immunity window, or during a heavy telegraph. Normal enemies are unchanged.
+      const bossLocked =
+        enemy.boss !== null &&
+        (enemy.stunTimer > 0 ||
+          (this.bossRuntime !== null &&
+            (this.bossRuntime.stunCooldown > 0 || this.bossRuntime.telegraphElapsed !== null)));
+      if (!bossLocked) {
+        enemy.stunTimer = opts.stunSeconds ?? HOOK_STUN;
+        enemy.attack = null;
+        this.spawnFloat(enemy.distance, -88, 'STUN', 'info');
+      }
     }
 
     if (enemy.hp.lte(0)) this.defeatEnemy(enemy, Boolean(opts.counterKill));

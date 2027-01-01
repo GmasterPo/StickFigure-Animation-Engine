@@ -51,6 +51,10 @@ export interface BossEncounter {
   auraCooldown: number;
   /** Seconds the hero is stunned (blocks taps and auto-attacks). */
   heroStun: number;
+  /** Seconds of stun immunity left after recovering from a stun (Stage Boss poise). */
+  stunCooldown: number;
+  /** True when the boss was stunned on the previous combat tick. */
+  wasStunned: boolean;
 }
 
 export interface BossTickEvents {
@@ -89,6 +93,8 @@ export function createBossEncounter(id: BossId, wave: number): BossEncounter {
     auraLeft: 0,
     auraCooldown: arch.chiAura ? BOSS_AURA_FIRST_DELAY : 0,
     heroStun: 0,
+    stunCooldown: 0,
+    wasStunned: false,
   };
 }
 

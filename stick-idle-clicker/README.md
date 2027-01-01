@@ -294,6 +294,10 @@ ring converges onto the fixed Gold Counter Zone around the hero.
     `PERFECT COUNTER!` floats up, and the boss takes a 5x guaranteed critical hit.
   - **Early tap:** tapping before the window does not counter, but halves the
     incoming stun (0.75s instead of 1.5s). A missed window stuns the hero for 1.5s.
+- **Boss poise:** a Stage Boss cannot be re-stunned while a stun is active, is
+  immune to stuns for 4.5s after recovering from a stun (`BOSS_STUN_IMMUNITY_SECONDS`),
+  and cannot be stunned during a heavy telegraph. Normal enemies keep their
+  normal stun rules.
 - **Archetype cycle:** Wave 10 Ironclad Juggernaut (70% armor, Earth-Shatter
 Slam), Wave 20 Phantom Blade Master (+50% damage from counters and parries,
 Iaido Quick-Draw), Wave 30 Crimson Grandmaster (3s Chi Reflection Aura that

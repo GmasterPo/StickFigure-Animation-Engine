@@ -83,6 +83,8 @@ export const BOSS_COUNTER_HITSTOP = 0.06;
 export const BOSS_COUNTER_DAMAGE_MULT = 5;
 /** Brief stagger applied to the boss after a Perfect Counter. */
 export const BOSS_COUNTER_STAGGER = 0.6;
+/** Seconds a Stage Boss is immune to stuns after recovering from a stun (poise). */
+export const BOSS_STUN_IMMUNITY_SECONDS = 4.5;
 /** An early tap halves the incoming stun duration. */
 export const BOSS_EARLY_TAP_STUN_MULT = 0.5;
 /** Hero stun when the heavy attack is not countered. */
