@@ -71,6 +71,8 @@ export interface SecondaryMotionState {
   prevArmAngle: number;
   prevTime: number;
   prevHitJitter: number;
+  /** Hit impulse queued during hitstop and released on the first unpaused frame. */
+  pendingHeadImpulse: number;
   initialized: boolean;
   torsoVel: number;
   hipVel: number;
@@ -92,6 +94,7 @@ export function createSecondaryMotionState(): SecondaryMotionState {
     prevArmAngle: 0,
     prevTime: 0,
     prevHitJitter: 0,
+    pendingHeadImpulse: 0,
     initialized: false,
     torsoVel: 0,
     hipVel: 0,
@@ -194,9 +197,9 @@ export function updateSecondaryMotion(
   const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.033) : 0;
 
   if (paused) {
-    // Hold pose and spring state through impact hitstop. Add a triggered hit
-    // impulse to velocity so the head snaps as soon as the freeze releases.
-    if (hitTriggered) state.head.impulse(headImpulse);
+    // Step A freeze gate: keep all spring currents and velocities untouched.
+    // Queue a triggered hit impulse so it fires on the first unpaused frame.
+    if (hitTriggered) state.pendingHeadImpulse += headImpulse;
     state.prevTorsoLean = pose.torsoLean;
     state.prevHipX = xPos;
     state.prevArmAngle = armAngle(pose, state.strikeArm);
@@ -212,7 +215,9 @@ export function updateSecondaryMotion(
     return currentOffsets(state);
   }
 
-  if (hitTriggered) state.head.impulse(headImpulse);
+  const queuedImpulse = headImpulse + state.pendingHeadImpulse;
+  state.pendingHeadImpulse = 0;
+  if (Math.abs(queuedImpulse) > 0.0001) state.head.impulse(queuedImpulse);
 
   // --- core tracking: torso angular velocity and horizontal lunge acceleration.
   const rawTorsoVel = clamp((pose.torsoLean - state.prevTorsoLean) / dt, -900, 900);
@@ -312,6 +317,7 @@ export function resetSecondaryMotionState(state: SecondaryMotionState): void {
   state.prevArmAngle = 0;
   state.prevTime = 0;
   state.prevHitJitter = 0;
+  state.pendingHeadImpulse = 0;
   state.initialized = false;
   state.torsoVel = 0;
   state.hipVel = 0;

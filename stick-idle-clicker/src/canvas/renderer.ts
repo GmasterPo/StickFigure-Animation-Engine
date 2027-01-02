@@ -5,6 +5,7 @@ import {
   IDLE_BOUNCY_SCALE,
   IDLE_DEFAULT_SCALE,
   IDLE_GROUNDED_SCALE,
+  IDLE_STYLE_TUNING,
   STANCE_BLEND_SECONDS,
   STANCE_DEFS,
   animateStance,
@@ -33,13 +34,13 @@ import {
   type SecondaryMotionState,
 } from './secondaryMotion';
 import {
-  applyGroundedHipShiftPose,
-  applyStepBackPose,
+  clampFinalJointAngles,
   computeRig,
   computeStancePose,
   jointAngleDeg,
+  resolveFinalLegPose,
   runPose,
-  sampleIdlePose,
+  sampleIdleSwayOffsets,
   sampleStancePose,
   sampleStrikePose,
   sampleWeaponStrikePose,
@@ -223,51 +224,85 @@ export interface HitReactionInput {
   facing: 1 | -1;
 }
 
+export interface FlinchPoseOffsets {
+  torsoLean: number;
+  head: number;
+  armFront: number;
+  elbowFront: number;
+  armBack: number;
+  elbowBack: number;
+  hipDx: number;
+  hipDown: number;
+}
+
 /**
- * Strictly additive hit reaction: directional flinch, grounded hip buckle,
- * guard flare, head recoil and knockback momentum lean. Applied after the
- * authored pose and secondary springs, before forward kinematics.
+ * Step D hit reaction as pure offsets: directional flinch angles, guard flare,
+ * head recoil and knockback momentum lean. Hip pushback/drop is accumulated for
+ * the single final leg IK pass.
  */
-export function applyHitReaction(pose: JointPose, reaction: HitReactionInput): JointPose {
+export function flinchPoseOffsets(reaction: HitReactionInput): FlinchPoseOffsets {
   const curve = flinchCurve(reaction.flinchTimer, reaction.flinchDuration);
   const severity = Math.max(0, Math.min(1.35, reaction.flinchIntensity));
   const k = curve * severity;
   const high = reaction.hitHeight === 'high';
-  if (k <= 0.0001) {
-    const onlyLean = Math.max(
-      -KNOCKBACK_LEAN_MAX,
-      Math.min(KNOCKBACK_LEAN_MAX, reaction.knockbackVx * KNOCKBACK_LEAN_GAIN * reaction.facing),
-    );
-    if (Math.abs(onlyLean) < 0.0001) return pose;
-    return { ...pose, torsoLean: pose.torsoLean + onlyLean };
-  }
-  const torsoFlinch = high
-    ? -Math.min(FLINCH_TORSO_HIGH * k, FLINCH_TORSO_BACK_MAX)
-    : Math.min(FLINCH_TORSO_BODY * k, FLINCH_TORSO_FWD_MAX);
-  const hipBack = -Math.min(FLINCH_HIP_BACK * k, FLINCH_HIP_BACK_MAX);
-  const hipDrop = Math.min(FLINCH_HIP_DROP * k, FLINCH_HIP_DROP_MAX);
-  const armFlare = high ? Math.min(FLINCH_ARM_FLARE * k, FLINCH_ARM_FLARE_MAX) : 0;
-  const headFlinch = high
-    ? -Math.min(FLINCH_HEAD_HIGH * k, FLINCH_HEAD_HIGH_MAX)
-    : Math.min(FLINCH_HEAD_BODY * k, FLINCH_HEAD_BODY_MAX);
   const lean = Math.max(
     -KNOCKBACK_LEAN_MAX,
     Math.min(KNOCKBACK_LEAN_MAX, reaction.knockbackVx * KNOCKBACK_LEAN_GAIN * reaction.facing),
   );
+  if (k <= 0.0001) {
+    return { torsoLean: lean, head: 0, armFront: 0, elbowFront: 0, armBack: 0, elbowBack: 0, hipDx: 0, hipDown: 0 };
+  }
+  const torsoFlinch = high
+    ? -Math.min(FLINCH_TORSO_HIGH * k, FLINCH_TORSO_BACK_MAX)
+    : Math.min(FLINCH_TORSO_BODY * k, FLINCH_TORSO_FWD_MAX);
+  const hipDx = -Math.min(FLINCH_HIP_BACK * k, FLINCH_HIP_BACK_MAX);
+  const hipDown = Math.min(FLINCH_HIP_DROP * k, FLINCH_HIP_DROP_MAX);
+  const armFlare = high ? Math.min(FLINCH_ARM_FLARE * k, FLINCH_ARM_FLARE_MAX) : 0;
+  const headFlinch = high
+    ? -Math.min(FLINCH_HEAD_HIGH * k, FLINCH_HEAD_HIGH_MAX)
+    : Math.min(FLINCH_HEAD_BODY * k, FLINCH_HEAD_BODY_MAX);
   const torsoDelta = Math.max(
     -FLINCH_TOTAL_BACK_MAX,
     Math.min(FLINCH_TOTAL_FWD_MAX, torsoFlinch + lean),
   );
-  const grounded = applyGroundedHipShiftPose(pose, hipBack, hipDrop);
   return {
-    ...grounded,
-    torsoLean: grounded.torsoLean + torsoDelta,
-    head: grounded.head + headFlinch,
-    armFront: grounded.armFront + armFlare,
-    elbowFront: grounded.elbowFront + armFlare * 0.25,
-    armBack: grounded.armBack - armFlare,
-    elbowBack: grounded.elbowBack - armFlare * 0.25,
+    torsoLean: torsoDelta,
+    head: headFlinch,
+    armFront: armFlare,
+    elbowFront: armFlare * 0.25,
+    armBack: -armFlare,
+    elbowBack: -armFlare * 0.25,
+    hipDx,
+    hipDown,
   };
+}
+
+/**
+ * Legacy single-call additive hit reaction: adds the flinch offsets and solves
+ * the grounded leg IK immediately. The main renderer pipeline splits these so
+ * springs see the composite pose and leg IK runs once, last.
+ */
+export function applyHitReaction(pose: JointPose, reaction: HitReactionInput): JointPose {
+  const o = flinchPoseOffsets(reaction);
+  const posed: JointPose = {
+    ...pose,
+    torsoLean: pose.torsoLean + o.torsoLean,
+    head: pose.head + o.head,
+    armFront: pose.armFront + o.armFront,
+    elbowFront: pose.elbowFront + o.elbowFront,
+    armBack: pose.armBack + o.armBack,
+    elbowBack: pose.elbowBack + o.elbowBack,
+  };
+  return resolveFinalLegPose(posed, o.hipDx, o.hipDown);
+}
+
+/** Step C blend: knockback smoothly fades idle sway out, then back in on recovery. */
+export function knockbackIdleAttenuation(knockbackVx: number, knockbackOffset: number): number {
+  const v = clamp01(Math.abs(knockbackVx) / 180);
+  const o = clamp01(Math.abs(knockbackOffset) / 10);
+  const k = Math.max(v, o);
+  const smooth = k * k * (3 - 2 * k);
+  return 1 - smooth;
 }
 
 /** Step-back envelope: quick lift-and-plant, hold planted, then recover. */
@@ -1771,6 +1806,10 @@ export class CombatRenderer {
   private springWeaponId: WeaponId | null = null;
   /** Per-spawn idle phase so the hero and enemies never sway in unison. */
   private heroIdlePhase = Math.random() * Math.PI * 2;
+  /** Per-fighter pose clocks: advance only outside hitstop so freeze frames truly freeze. */
+  private lastViewTime = -1;
+  private heroPoseTime = 0;
+  private enemyPoseTimes = new Map<number, number>();
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -1854,21 +1893,34 @@ export class CombatRenderer {
       this.heroSprings = createSecondaryMotionState();
       this.enemySprings.clear();
       this.heroIdlePhase = Math.random() * Math.PI * 2;
+      this.heroPoseTime = 0;
+      this.enemyPoseTimes.clear();
+      this.stanceFrom = null;
+      this.stanceBlendStartMs = 0;
+      this.lastViewTime = view.time;
     } else if (view.styleId !== this.springStyleId || view.weaponId !== this.springWeaponId) {
       this.heroSprings = createSecondaryMotionState();
       this.heroIdlePhase = Math.random() * Math.PI * 2;
+      this.heroPoseTime = 0;
+      this.stanceFrom = null;
+      this.stanceBlendStartMs = 0;
+      this.lastViewTime = view.time;
     }
     this.springWave = view.wave;
     this.springPhase = view.phase;
     this.springStyleId = view.styleId;
     this.springWeaponId = view.weaponId;
-    // Drop spring state for enemies that left the lane (corpse, wave clear).
+    // Drop spring/pose-clock state for enemies that left the lane (corpse, wave clear).
     if (view.enemies.length === 0) {
       this.enemySprings.clear();
-    } else if (this.enemySprings.size > 0) {
+      this.enemyPoseTimes.clear();
+    } else if (this.enemySprings.size > 0 || this.enemyPoseTimes.size > 0) {
       const live = new Set(view.enemies.map((enemy) => enemy.uid));
       for (const uid of this.enemySprings.keys()) {
         if (!live.has(uid)) this.enemySprings.delete(uid);
+      }
+      for (const uid of this.enemyPoseTimes.keys()) {
+        if (!live.has(uid)) this.enemyPoseTimes.delete(uid);
       }
     }
   }
@@ -1885,6 +1937,21 @@ export class CombatRenderer {
   render(view: GameView): void {
     if (this.width <= 0 || this.height <= 0) return;
     this.syncSecondaryLifecycle(view);
+    // Step A clock gate: only advance each fighter's pose clock when hitstopTimer <= 0.
+    const rawFrameDt = this.lastViewTime < 0 ? 0 : Math.min(0.05, Math.max(0, view.time - this.lastViewTime));
+    this.lastViewTime = view.time;
+    if (view.hero.hitstop <= 0) this.heroPoseTime += rawFrameDt;
+    for (const enemy of view.enemies) {
+      let t = this.enemyPoseTimes.get(enemy.uid);
+      if (t === undefined) {
+        t = 0;
+        this.enemyPoseTimes.set(enemy.uid, t);
+      }
+      if (enemy.hitstop <= 0) {
+        t += rawFrameDt;
+        this.enemyPoseTimes.set(enemy.uid, t);
+      }
+    }
     const { ctx, width, height } = this;
     // World-px lane scale: 330 world px fill the canvas height. Rig height H = 100
     // units is drawn at 100 world px, so spec reach values (60-95 px) match the
@@ -2132,7 +2199,10 @@ export class CombatRenderer {
     const style = STYLE_BY_ID[view.styleId];
     const weapon = WEAPON_BY_ID[view.weaponId];
     const hero = view.hero;
-    const nowMs = typeof performance !== 'undefined' ? performance.now() : view.time * 1000;
+    const poseTime = this.heroPoseTime;
+    const frozen = hero.hitstop > 0;
+    // Use the frozen pose clock for style-blend timing so hitstop also holds stance blends.
+    const nowMs = poseTime * 1000;
     let activeStrike: StrikeDef | null = null;
     let activeWeaponStrike: WeaponStrikeDef | null = null;
     let strikeProgress: number | null = null;
@@ -2147,18 +2217,15 @@ export class CombatRenderer {
       activeWeaponStrike = weaponStrikeFor(view.weaponId, 0);
       strikeProgress = tapProgress;
     }
-    // Idle sway fades out through windup/impact and eases back in during recovery.
+    // Step B: base stance (no idle animation yet) or eased strike keyframes.
     const swayWindow = activeWeaponStrike
       ? {
           windupEnd: activeWeaponStrike.keyframes[1]?.t ?? 0.2,
           impactEnd: activeWeaponStrike.keyframes[2]?.t ?? 0.5,
         }
       : activeStrike;
-    const idleWeight = idleSwayWeight(strikeProgress, swayWindow);
-    // Idle, strike start and strike recovery all build on the blended stance so
-    // switching between styles transforms the whole joint chain smoothly.
     const stancePose = computeStancePose(
-      this.resolveStanceTargets(view.styleId, view.time, nowMs, this.heroIdlePhase, idleWeight),
+      this.resolveStanceTargets(view.styleId, poseTime, nowMs, this.heroIdlePhase, 0),
     );
     let pose: JointPose;
     if (hero.attack && activeStrike) {
@@ -2166,7 +2233,7 @@ export class CombatRenderer {
         ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, hero.attack.progress, activeStrike)
         : sampleStrikePose(stancePose, activeStrike, hero.attack.progress);
     } else if (view.phase === 'RUNNING') {
-      pose = runPose(view.time * 9.5);
+      pose = runPose(poseTime * 9.5);
     } else if (activeStrike && tapProgress !== null) {
       pose = activeWeaponStrike
         ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, tapProgress, activeStrike)
@@ -2174,12 +2241,42 @@ export class CombatRenderer {
     } else {
       pose = stancePose;
     }
-    // Secondary springs run on the authored pose and add their offsets only at
-    // the final angle stage, before forward kinematics.
+    // Step C: attenuated idle sway (strike ramp + smooth knockback fade).
+    const idleWeight =
+      view.phase === 'RUNNING'
+        ? 0
+        : idleSwayWeight(strikeProgress, swayWindow) * knockbackIdleAttenuation(hero.knockbackVx, hero.knockbackOffset);
+    const styleIdleScale = IDLE_STYLE_TUNING[view.styleId] ?? IDLE_DEFAULT_SCALE;
+    const idleOffsets = sampleIdleSwayOffsets(poseTime, this.heroIdlePhase, {
+      weight: idleWeight,
+      scale: styleIdleScale,
+    });
+    // Step D: additive directional flinch and knockback momentum lean.
+    const flinchOffsets = flinchPoseOffsets({
+      flinchIntensity: hero.flinchIntensity,
+      flinchTimer: hero.flinchTimer,
+      flinchDuration: hero.flinchDuration,
+      hitHeight: hero.hitHeight,
+      knockbackVx: hero.knockbackVx,
+      facing: 1,
+    });
+    const hipDx = idleOffsets.hipDx + flinchOffsets.hipDx;
+    const hipDown = idleOffsets.hipDown + flinchOffsets.hipDown;
+    pose = {
+      ...pose,
+      torsoLean: pose.torsoLean + idleOffsets.torsoLean + flinchOffsets.torsoLean,
+      head: pose.head + idleOffsets.head + flinchOffsets.head,
+      armFront: pose.armFront + idleOffsets.armFront + flinchOffsets.armFront,
+      elbowFront: pose.elbowFront + idleOffsets.elbowFront + flinchOffsets.elbowFront,
+      armBack: pose.armBack + idleOffsets.armBack + flinchOffsets.armBack,
+      elbowBack: pose.elbowBack + idleOffsets.elbowBack + flinchOffsets.elbowBack,
+    };
+    // Step E: springs track the true composite B-D target pose and hip motion.
+    const compositeTarget: JointPose = hipDx !== 0 ? { ...pose, hipX: pose.hipX + hipDx } : pose;
     const secondary = updateSecondaryMotion(this.heroSprings, {
-      time: view.time,
-      pose,
-      paused: hero.hitstop > 0,
+      time: poseTime,
+      pose: compositeTarget,
+      paused: frozen,
       hitJitter: hero.hitJitter,
       flinchIntensity: hero.flinchIntensity,
       hitHeight: hero.hitHeight,
@@ -2189,19 +2286,12 @@ export class CombatRenderer {
       lungeRig: 0,
     });
     pose = withSecondaryOffsets(pose, secondary);
-    // Additive hit-flinch, momentum lean and step-back recover at the final pose stage.
-    pose = applyHitReaction(pose, {
-      flinchIntensity: hero.flinchIntensity,
-      flinchTimer: hero.flinchTimer,
-      flinchDuration: hero.flinchDuration,
-      hitHeight: hero.hitHeight,
-      knockbackVx: hero.knockbackVx,
-      facing: 1,
-    });
+    // Step F: anatomical joint clamps after all angle layers.
+    pose = clampFinalJointAngles(pose);
+    // Step G: resolve final hip position and both legs with one max-reach IK pass.
     const heroStep = stepBackFactors(hero.stepBackTimer, hero.stepBackDuration);
-    if (heroStep.back > 0 || heroStep.lift > 0) {
-      pose = applyStepBackPose(pose, heroStep.back, heroStep.lift);
-    }
+    pose = resolveFinalLegPose(pose, hipDx, hipDown, heroStep.back, heroStep.lift);
+    // Step A visual jitter only: applied after the frozen pose is resolved.
     if (hero.hitJitter > 0) {
       pose = applyHitJitter(pose, view.time, 0.7, hero.hitJitter, hero.hitJitterDuration);
     }
@@ -2218,8 +2308,8 @@ export class CombatRenderer {
       colors: { ...HERO_COLORS, accent: style.accent },
       weapon,
       weaponTilt: secondary.weaponTilt,
-      weaponAnim: { time: view.time, progress: strikeProgress, strike: activeStrike, trailColor: activeStrike?.trailColor || style.trailColor },
-      time: view.time,
+      weaponAnim: { time: poseTime, progress: strikeProgress, strike: activeStrike, trailColor: activeStrike?.trailColor || style.trailColor },
+      time: poseTime,
     });
 
     // Motion trails during the IMPACT phase: the strike's own colour/kind, plus a
@@ -2807,36 +2897,66 @@ export class CombatRenderer {
           ? IDLE_BOUNCY_SCALE
           : IDLE_DEFAULT_SCALE;
     const enemyIdlePhase = idlePhaseForSeed(enemy.uid);
-    const enemyIdleWeight = idleSwayWeight(strikeProgress, activeStrike);
-    const animatedIdle = sampleIdlePose(idlePose, view.time, enemyIdlePhase, {
-      weight: enemyIdleWeight,
-      scale: enemyIdleScale,
-    });
+    const poseTime = this.enemyPoseTimes.get(enemy.uid) ?? 0;
+    const frozen = !enemy.dying && enemy.hitstop > 0;
+    // Step B: base authored pose/strike keyframes (no idle sway yet).
     let pose: JointPose;
     if (enemy.dying) {
       pose = knockedPose;
     } else if (telegraphing && bossArch) {
-      pose = sampleStrikePose(animatedIdle, bossArch.heavy, bossArch.heavy.windupEnd);
+      pose = sampleStrikePose(idlePose, bossArch.heavy, bossArch.heavy.windupEnd);
     } else if (enemy.stunned > 0) {
       pose = { ...idlePose, torsoLean: idlePose.torsoLean - 12, head: idlePose.head - 14 };
     } else if (attack) {
-      pose = sampleStrikePose(animatedIdle, attack.strike, attack.progress);
+      pose = sampleStrikePose(idlePose, attack.strike, attack.progress);
     } else if (view.phase === 'RUNNING' || enemy.charging) {
-      pose = runPose(enemy.walkCycle + view.time * 8);
+      pose = runPose(enemy.walkCycle + poseTime * 8);
     } else {
-      pose = animatedIdle;
+      pose = idlePose;
     }
     let weaponTilt = 0;
     if (!enemy.dying) {
+      // Step C: attenuated idle sway.
+      const enemyIdleWeight =
+        view.phase === 'RUNNING' || enemy.charging || enemy.stunned > 0
+          ? 0
+          : idleSwayWeight(strikeProgress, activeStrike) *
+            knockbackIdleAttenuation(enemy.knockbackVx, enemy.knockbackOffset);
+      const idleOffsets = sampleIdleSwayOffsets(poseTime, enemyIdlePhase, {
+        weight: enemyIdleWeight,
+        scale: enemyIdleScale,
+      });
+      // Step D: additive directional flinch and knockback momentum lean.
+      const flinchOffsets = flinchPoseOffsets({
+        flinchIntensity: enemy.flinchIntensity,
+        flinchTimer: enemy.flinchTimer,
+        flinchDuration: enemy.flinchDuration,
+        hitHeight: enemy.hitHeight,
+        knockbackVx: enemy.knockbackVx,
+        facing: -1,
+      });
+      const hipDx = idleOffsets.hipDx + flinchOffsets.hipDx;
+      const hipDown = idleOffsets.hipDown + flinchOffsets.hipDown;
+      pose = {
+        ...pose,
+        torsoLean: pose.torsoLean + idleOffsets.torsoLean + flinchOffsets.torsoLean,
+        head: pose.head + idleOffsets.head + flinchOffsets.head,
+        armFront: pose.armFront + idleOffsets.armFront + flinchOffsets.armFront,
+        elbowFront: pose.elbowFront + idleOffsets.elbowFront + flinchOffsets.elbowFront,
+        armBack: pose.armBack + idleOffsets.armBack + flinchOffsets.armBack,
+        elbowBack: pose.elbowBack + idleOffsets.elbowBack + flinchOffsets.elbowBack,
+      };
+      // Step E: springs track the true composite B-D target pose and hip motion.
+      const compositeTarget: JointPose = hipDx !== 0 ? { ...pose, hipX: pose.hipX + hipDx } : pose;
       let springState = this.enemySprings.get(enemy.uid);
       if (!springState) {
         springState = createSecondaryMotionState();
         this.enemySprings.set(enemy.uid, springState);
       }
       const secondary = updateSecondaryMotion(springState, {
-        time: view.time,
-        pose,
-        paused: enemy.hitstop > 0,
+        time: poseTime,
+        pose: compositeTarget,
+        paused: frozen,
         hitJitter: enemy.hitJitter,
         flinchIntensity: enemy.flinchIntensity,
         hitHeight: enemy.hitHeight,
@@ -2847,20 +2967,13 @@ export class CombatRenderer {
       });
       pose = withSecondaryOffsets(pose, secondary);
       weaponTilt = secondary.weaponTilt;
-      // Additive hit-flinch, momentum lean and step-back recover at the final pose stage.
-      pose = applyHitReaction(pose, {
-        flinchIntensity: enemy.flinchIntensity,
-        flinchTimer: enemy.flinchTimer,
-        flinchDuration: enemy.flinchDuration,
-        hitHeight: enemy.hitHeight,
-        knockbackVx: enemy.knockbackVx,
-        facing: -1,
-      });
+      // Step F: anatomical joint clamps after all angle layers.
+      pose = clampFinalJointAngles(pose);
+      // Step G: resolve final hip position and both legs with one max-reach IK pass.
       const enemyStep = stepBackFactors(enemy.stepBackTimer, enemy.stepBackDuration);
-      if (enemyStep.back > 0 || enemyStep.lift > 0) {
-        pose = applyStepBackPose(pose, enemyStep.back, enemyStep.lift);
-      }
+      pose = resolveFinalLegPose(pose, hipDx, hipDown, enemyStep.back, enemyStep.lift);
     }
+    // Step A visual jitter only: applied after the frozen pose is resolved.
     if (!enemy.dying && enemy.hitJitter > 0) {
       pose = applyHitJitter(pose, view.time, enemy.uid * 0.31 + 1.3, enemy.hitJitter, enemy.hitJitterDuration);
     }
@@ -2886,7 +2999,7 @@ export class CombatRenderer {
       weaponTilt,
       strokeMult: bossArch ? BOSS_STROKE_MULT : archetype.strokeMult,
       glow: enemy.dying ? undefined : bossArch ? bossArch.glow : archetype.glow,
-      time: view.time,
+      time: poseTime,
       rotate: enemy.dying ? enemy.rot : 0,
       offsetY: enemy.y,
       groundShadow: !enemy.dying,

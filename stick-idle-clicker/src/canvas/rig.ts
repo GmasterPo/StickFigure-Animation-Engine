@@ -23,6 +23,7 @@ import {
   FOOT,
   FOREARM,
   HIP_WIDTH,
+  LEG_MAX_REACH,
   LEG_POLE,
   RIG_HEIGHT,
   SHOULDER_T,
@@ -135,8 +136,8 @@ export function computeRig(pose: JointPose): Rig {
   const rawAnkleFront = add(hipFrontRaw, add(mul(dir(pose.legFront), THIGH), mul(dir(pose.kneeFront), SHIN)));
   const rawAnkleBack = add(hipBackRaw, add(mul(dir(pose.legBack), THIGH), mul(dir(pose.kneeBack), SHIN)));
 
-  const legFrontIK = solveTwoBoneIK(hipFrontRaw, rawAnkleFront, THIGH, SHIN, LEG_POLE);
-  const legBackIK = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE);
+  const legFrontIK = solveTwoBoneIK(hipFrontRaw, rawAnkleFront, THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
+  const legBackIK = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
 
   const kneeFrontRaw = legFrontIK.mid;
   const ankleFrontRaw = legFrontIK.end;
@@ -216,8 +217,8 @@ export function computeStancePose(t: StanceTargets): JointPose {
   const hipFront: Vec = { x: hip.x + HIP_WIDTH, y: hip.y };
   const hipBack: Vec = { x: hip.x - HIP_WIDTH, y: hip.y };
 
-  const legFront = solveTwoBoneIK(hipFront, stanceAnkle(t.footFrontPitch, t.footFrontX), THIGH, SHIN, LEG_POLE);
-  const legBack = solveTwoBoneIK(hipBack, stanceAnkle(t.footBackPitch, t.footBackX), THIGH, SHIN, LEG_POLE);
+  const legFront = solveTwoBoneIK(hipFront, stanceAnkle(t.footFrontPitch, t.footFrontX), THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
+  const legBack = solveTwoBoneIK(hipBack, stanceAnkle(t.footBackPitch, t.footBackX), THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
   const armFront = solveTwoBoneIK(
     shoulderFront,
     { x: t.handFrontX, y: t.handFrontY },
@@ -472,13 +473,27 @@ export function sampleWeaponStrikePose(
   };
 }
 
+export const STEP_BACK_FOOT_PX = 9;
+export const STEP_BACK_LIFT_PX = 4.5;
+
 /**
- * Shift a flat pose's hip while solving both legs back to their planted floor
- * positions with two-bone IK. The vertical drop is baked into the bent legs so
- * computeRig's floor anchor keeps the feet locked to the ground plane.
+ * Final hip + two-bone leg IK pass. Keeps both planted foot targets fixed in
+ * rig space while moving the hip by (hipDx, hipDown), optionally moves/lifts
+ * the rear foot for a step-back, and solves both legs once with max-reach
+ * clamping so stacked idle/flinch/knockback offsets never snap a knee straight.
  */
-export function applyGroundedHipShiftPose(pose: JointPose, dx: number, down: number): JointPose {
-  if (Math.abs(dx) < 1e-6 && Math.abs(down) < 1e-6) return pose;
+export function resolveFinalLegPose(
+  pose: JointPose,
+  hipDx = 0,
+  hipDown = 0,
+  stepBack = 0,
+  stepLift = 0,
+): JointPose {
+  const b = Math.max(0, Math.min(1, stepBack));
+  const l = Math.max(0, Math.min(1, stepLift));
+  const dx = Number.isFinite(hipDx) ? hipDx : 0;
+  const down = Number.isFinite(hipDown) ? hipDown : 0;
+  if (Math.abs(dx) < 1e-6 && Math.abs(down) < 1e-6 && b <= 0.001 && l <= 0.001) return pose;
   const hipFrontRaw: Vec = { x: HIP_WIDTH, y: 0 };
   const hipBackRaw: Vec = { x: -HIP_WIDTH, y: 0 };
   const rawAnkleFront = add(
@@ -489,16 +504,22 @@ export function applyGroundedHipShiftPose(pose: JointPose, dx: number, down: num
     hipBackRaw,
     add(mul(dir(pose.legBack), THIGH), mul(dir(pose.kneeBack), SHIN)),
   );
-  const oldFront = solveTwoBoneIK(hipFrontRaw, rawAnkleFront, THIGH, SHIN, LEG_POLE);
-  const oldBack = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE);
+  const oldFront = solveTwoBoneIK(hipFrontRaw, rawAnkleFront, THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
+  const oldBack = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
   const oldShinFront = angleOf(sub(oldFront.end, oldFront.mid));
   const oldShinBack = angleOf(sub(oldBack.end, oldBack.mid));
   const oldPitchFront = oldShinFront + pose.footFront;
   const oldPitchBack = oldShinBack + pose.footBack;
 
-  const localDelta = rotate({ x: dx, y: down }, -pose.spin);
-  const newFront = solveTwoBoneIK(hipFrontRaw, sub(oldFront.end, localDelta), THIGH, SHIN, LEG_POLE);
-  const newBack = solveTwoBoneIK(hipBackRaw, sub(oldBack.end, localDelta), THIGH, SHIN, LEG_POLE);
+  const localHipDelta = rotate({ x: dx, y: down }, -pose.spin);
+  const localStepDelta = rotate(
+    { x: -STEP_BACK_FOOT_PX * b, y: -STEP_BACK_LIFT_PX * l },
+    -pose.spin,
+  );
+  const frontTarget = sub(oldFront.end, localHipDelta);
+  const backTarget = add(sub(oldBack.end, localHipDelta), localStepDelta);
+  const newFront = solveTwoBoneIK(hipFrontRaw, frontTarget, THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
+  const newBack = solveTwoBoneIK(hipBackRaw, backTarget, THIGH, SHIN, LEG_POLE, LEG_MAX_REACH);
   const newShinFront = angleOf(sub(newFront.end, newFront.mid));
   const newShinBack = angleOf(sub(newBack.end, newBack.mid));
 
@@ -514,31 +535,51 @@ export function applyGroundedHipShiftPose(pose: JointPose, dx: number, down: num
   };
 }
 
-/**
- * Procedural rear-foot step-back / foot-plant adjustment for knockback recovery.
- * Moves and lifts the rear ankle target (local -X = backward, local -Y = up) and
- * re-solves the rear leg with two-bone IK while the front leg stays planted.
- */
+/** Shift a flat pose's hip while grounded leg IK keeps both feet planted. */
+export function applyGroundedHipShiftPose(pose: JointPose, dx: number, down: number): JointPose {
+  return resolveFinalLegPose(pose, dx, down, 0, 0);
+}
+
+/** Procedural rear-foot step-back / foot-plant adjustment for knockback recovery. */
 export function applyStepBackPose(pose: JointPose, back: number, lift: number): JointPose {
-  const b = Math.max(0, Math.min(1, back));
-  const l = Math.max(0, Math.min(1, lift));
-  if (b <= 0.001 && l <= 0.001) return pose;
-  const hipBackRaw: Vec = { x: -HIP_WIDTH, y: 0 };
-  const rawAnkleBack = add(
-    hipBackRaw,
-    add(mul(dir(pose.legBack), THIGH), mul(dir(pose.kneeBack), SHIN)),
-  );
-  const oldBack = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE);
-  const oldShin = angleOf(sub(oldBack.end, oldBack.mid));
-  const oldPitch = oldShin + pose.footBack;
-  const target = add(oldBack.end, { x: -9 * b, y: -4.5 * l });
-  const newBack = solveTwoBoneIK(hipBackRaw, target, THIGH, SHIN, LEG_POLE);
-  const newShin = angleOf(sub(newBack.end, newBack.mid));
+  return resolveFinalLegPose(pose, 0, 0, back, lift);
+}
+
+/** Final anatomical angle limits applied after strike/idle/flinch/spring layers. */
+export const JOINT_LIMITS = {
+  torsoLean: { min: -36, max: 58 },
+  neck: { min: -52, max: 28 },
+  shoulder: { min: -170, max: 180 },
+  elbow: { min: -178, max: 178 },
+} as const;
+
+/**
+ * Clamp an angle into [min, max] on the circle, keeping the closest equivalent
+ * orientation. Authored keys are interpolated along shortest arcs, so e.g. an
+ * elbow at -253 deg is the same limb pose as +107 deg and must not be snapped
+ * 75 deg back to the numeric edge. Angles inside the dead arc snap to its
+ * nearest endpoint, so folds/inversions near +/-180 are still prevented.
+ */
+function clampJointAngle(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return 0;
+  if (v >= min && v <= max) return v;
+  const wrapped = ((((v - min) % 360) + 360) % 360) + min;
+  if (wrapped <= max) return wrapped;
+  const toMax = wrapped - max;
+  const toMin = min + 360 - wrapped;
+  return toMax <= toMin ? max : min;
+}
+
+/** Step F: clamp resolved joint angles so stacked layers cannot invert a limb. */
+export function clampFinalJointAngles(pose: JointPose): JointPose {
   return {
     ...pose,
-    legBack: angleOf(sub(newBack.mid, hipBackRaw)),
-    kneeBack: newShin,
-    footBack: oldPitch - newShin,
+    torsoLean: clampJointAngle(pose.torsoLean, JOINT_LIMITS.torsoLean.min, JOINT_LIMITS.torsoLean.max),
+    head: clampJointAngle(pose.head, JOINT_LIMITS.neck.min, JOINT_LIMITS.neck.max),
+    armFront: clampJointAngle(pose.armFront, JOINT_LIMITS.shoulder.min, JOINT_LIMITS.shoulder.max),
+    armBack: clampJointAngle(pose.armBack, JOINT_LIMITS.shoulder.min, JOINT_LIMITS.shoulder.max),
+    elbowFront: clampJointAngle(pose.elbowFront, JOINT_LIMITS.elbow.min, JOINT_LIMITS.elbow.max),
+    elbowBack: clampJointAngle(pose.elbowBack, JOINT_LIMITS.elbow.min, JOINT_LIMITS.elbow.max),
   };
 }
 
@@ -549,52 +590,72 @@ export interface IdlePoseOptions {
   scale?: IdleSwayScale;
 }
 
+export interface IdleSwayOffsets {
+  hipDx: number;
+  hipDown: number;
+  torsoLean: number;
+  head: number;
+  armFront: number;
+  elbowFront: number;
+  armBack: number;
+  elbowBack: number;
+}
+
 /**
- * Multi-layered idle motion for flat poses: grounded hip weight shift,
- * delayed torso/head counter-tilt, and independent guard micro-oscillations.
+ * Step C idle offsets: horizontal/vertical hip sway plus delayed torso/head
+ * counter-tilt and guard micro-oscillations. Kept separate so the renderer can
+ * fold hip offsets into the final leg IK pass instead of solving legs twice.
  */
+export function sampleIdleSwayOffsets(
+  time: number,
+  phase = 0,
+  options: IdlePoseOptions = {},
+): IdleSwayOffsets {
+  const w = Number.isFinite(options.weight) ? Math.max(0, Math.min(1, options.weight ?? 1)) : 1;
+  const scale = options.scale ?? IDLE_DEFAULT_SCALE;
+  const swayFreq = IDLE_SWAY.swayFreq * scale.freq;
+  const swayPhase = time * swayFreq + phase;
+  const hipDx = Math.sin(swayPhase) * IDLE_SWAY.swayAmp * scale.sway * w;
+  const hipDown = Math.abs(Math.sin(swayPhase)) * IDLE_SWAY.bounceAmp * scale.bounce * w;
+  const upperTime = time - IDLE_SWAY.upperLag;
+  const torsoLean =
+    Math.sin(upperTime * swayFreq * 1.08 + phase + 0.45) * IDLE_SWAY.torsoAmp * scale.roll * w;
+  const head = -IDLE_SWAY.headCounter * torsoLean;
+  const armFront =
+    Math.sin(upperTime * IDLE_SWAY.leadHandFreq + phase + 0.35) *
+    IDLE_SWAY.leadHandAmp * scale.guard * w;
+  const elbowFront =
+    Math.sin(upperTime * IDLE_SWAY.leadHandFreq * 0.86 + phase + 1.15) *
+    IDLE_SWAY.leadHandAmp * 1.05 * scale.guard * w;
+  const armBack =
+    Math.sin(upperTime * IDLE_SWAY.rearHandFreq + phase * 1.17 + 1.1) *
+    IDLE_SWAY.rearHandAmp * scale.guard * w;
+  const elbowBack =
+    Math.sin(upperTime * IDLE_SWAY.rearHandFreq * 1.12 + phase * 0.9 + 2.0) *
+    IDLE_SWAY.rearHandAmp * 1.05 * scale.guard * w;
+  return { hipDx, hipDown, torsoLean, head, armFront, elbowFront, armBack, elbowBack };
+}
+
+/** Multi-layered idle motion for flat poses, grounded through final leg IK. */
 export function sampleIdlePose(
   idle: JointPose,
   time: number,
   phase = 0,
   options: IdlePoseOptions = {},
 ): JointPose {
-  const w = Number.isFinite(options.weight) ? Math.max(0, Math.min(1, options.weight ?? 1)) : 1;
-  const scale = options.scale ?? IDLE_DEFAULT_SCALE;
-  const swayFreq = IDLE_SWAY.swayFreq * scale.freq;
-  const swayPhase = time * swayFreq + phase;
-  const dx = Math.sin(swayPhase) * IDLE_SWAY.swayAmp * scale.sway * w;
-  const down = Math.abs(Math.sin(swayPhase)) * IDLE_SWAY.bounceAmp * scale.bounce * w;
-  const grounded = applyGroundedHipShiftPose(idle, dx, down);
-
-  const upperTime = time - IDLE_SWAY.upperLag;
-  const torsoOffset =
-    Math.sin(upperTime * swayFreq * 1.08 + phase + 0.45) * IDLE_SWAY.torsoAmp * scale.roll * w;
-  const headOffset = -IDLE_SWAY.headCounter * torsoOffset;
-
-  const leadShoulder =
-    Math.sin(upperTime * IDLE_SWAY.leadHandFreq + phase + 0.35) *
-    IDLE_SWAY.leadHandAmp * scale.guard * w;
-  const leadElbow =
-    Math.sin(upperTime * IDLE_SWAY.leadHandFreq * 0.86 + phase + 1.15) *
-    IDLE_SWAY.leadHandAmp * 1.05 * scale.guard * w;
-  const rearShoulder =
-    Math.sin(upperTime * IDLE_SWAY.rearHandFreq + phase * 1.17 + 1.1) *
-    IDLE_SWAY.rearHandAmp * scale.guard * w;
-  const rearElbow =
-    Math.sin(upperTime * IDLE_SWAY.rearHandFreq * 1.12 + phase * 0.9 + 2.0) *
-    IDLE_SWAY.rearHandAmp * 1.05 * scale.guard * w;
-
+  const offsets = sampleIdleSwayOffsets(time, phase, options);
+  const grounded = resolveFinalLegPose(idle, offsets.hipDx, offsets.hipDown);
   return {
     ...grounded,
-    torsoLean: idle.torsoLean + torsoOffset,
-    head: idle.head + headOffset,
-    armFront: idle.armFront + leadShoulder,
-    elbowFront: idle.elbowFront + leadElbow,
-    armBack: idle.armBack + rearShoulder,
-    elbowBack: idle.elbowBack + rearElbow,
+    torsoLean: idle.torsoLean + offsets.torsoLean,
+    head: idle.head + offsets.head,
+    armFront: idle.armFront + offsets.armFront,
+    elbowFront: idle.elbowFront + offsets.elbowFront,
+    armBack: idle.armBack + offsets.armBack,
+    elbowBack: idle.elbowBack + offsets.elbowBack,
   };
 }
+
 
 /** Procedural running-in-place gait for the treadmill state. */
 export function runPose(phase: number): JointPose {

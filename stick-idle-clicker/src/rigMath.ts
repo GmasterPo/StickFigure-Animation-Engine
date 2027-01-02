@@ -23,6 +23,9 @@ export const UPPER_ARM = 0.16 * RIG_HEIGHT;
 export const FOREARM = 0.16 * RIG_HEIGHT;
 export const THIGH = 0.22 * RIG_HEIGHT;
 export const SHIN = 0.22 * RIG_HEIGHT;
+export const LEG_LENGTH = THIGH + SHIN;
+/** Leg IK cap: keep a small knee bend so stacked offsets never snap the leg straight. */
+export const LEG_MAX_REACH = LEG_LENGTH * 0.98;
 export const FOOT = 9;
 export const SHOULDER_T = 0.84;
 export const SHOULDER_WIDTH = 4.4;
@@ -63,13 +66,21 @@ export function angleOf(v: Vec): number {
  * The end joint is clamped to the reachable range [|upper-lower|, upper+lower]
  * so the limb never hyperextends or folds through itself.
  */
-export function solveTwoBoneIK(root: Vec, target: Vec, upper: number, lower: number, pole: Vec): TwoBoneSolution {
+export function solveTwoBoneIK(
+  root: Vec,
+  target: Vec,
+  upper: number,
+  lower: number,
+  pole: Vec,
+  maxReach = upper + lower - 0.05,
+): TwoBoneSolution {
   const dx = target.x - root.x;
   const dy = target.y - root.y;
   const raw = Math.hypot(dx, dy);
   const minReach = Math.abs(upper - lower) + 0.5;
-  const maxReach = upper + lower - 0.05;
-  const dist = Math.min(maxReach, Math.max(minReach, raw));
+  const maxAllowed = upper + lower - 0.05;
+  const cappedReach = Math.min(maxAllowed, Math.max(minReach, Number.isFinite(maxReach) ? maxReach : maxAllowed));
+  const dist = Math.min(cappedReach, Math.max(minReach, raw));
   let ux = 0;
   let uy = 1;
   if (raw > 1e-6) {

@@ -975,6 +975,18 @@ export class GameEngine {
     target.stepBackDuration = 0;
   }
 
+  /** Clear all hero procedural pose/reaction timers on lifecycle resets. */
+  private resetHeroProceduralState(): void {
+    this.hero.flinch = 0;
+    this.clearHitReaction(this.hero);
+    this.hero.tapAnim = 0;
+    this.hero.counterAnim = 0;
+    this.hero.hitstopTimer = 0;
+    this.hero.hitstopDuration = 0;
+    this.hero.hitJitterTimer = 0;
+    this.hero.hitJitterDuration = 0;
+  }
+
   private updateEffects(dt: number): void {
     for (const f of this.floats) {
       f.life -= dt;
@@ -1035,6 +1047,7 @@ export class GameEngine {
     this.phase = 'COMBAT';
     this.hero.strikeIndex = 0;
     this.hero.attack = null;
+    this.resetHeroProceduralState();
     this.attackCooldown = Math.min(0.2, this.cachedStats.interval * 0.4);
     this.tornadoSecondTimer = 0;
     this.tornadoPending = false;
@@ -1398,8 +1411,7 @@ export class GameEngine {
       this.spawnSparks(Math.max(12, bossEnemy.distance - 14), -60, 10, events.earlyTap ? '#fbbf24' : '#f87171', 170);
       if (parried) {
         enc.heroStun = 0;
-        this.hero.flinch = 0;
-        this.clearHitReaction(this.hero);
+        this.resetHeroProceduralState();
         this.hero.counterAnim = COUNTER_ANIM_DURATION;
         this.emitEvent({ type: 'parry' });
         this.spawnFloat(hitX, -104, 'PARRY!', 'parry');
@@ -1440,6 +1452,7 @@ export class GameEngine {
     this.emitEvent({ type: 'bossEnd' });
     this.enemies = [];
     this.hero.attack = null;
+    this.resetHeroProceduralState();
     this.tornadoPending = false;
     this.counterBurstLeft = 0;
     this.bossFallback = { farmWave: autoFarmWaveFor(bossWave), bossWave };
@@ -1545,9 +1558,7 @@ export class GameEngine {
     this.floats = [];
     this.particles = [];
     this.hero.attack = null;
-    this.hero.flinch = 0;
-        this.clearHitReaction(this.hero);
-    this.hero.counterAnim = 0;
+    this.resetHeroProceduralState();
     this.hero.strikeIndex = 0;
     this.bossRuntime = null;
     this.bossFallback = null;
@@ -1603,8 +1614,7 @@ export class GameEngine {
     this.corpses = [];
     this.primaryCorpse = null;
     this.hero.attack = null;
-    this.hero.flinch = 0;
-        this.clearHitReaction(this.hero);
+    this.resetHeroProceduralState();
     this.heroHp = BALANCE.baseHeroHp;
     this.phase = 'RUNNING';
     this.spawnTimer = 0.35;
@@ -1649,8 +1659,7 @@ export class GameEngine {
     this.corpses = [];
     this.primaryCorpse = null;
     this.hero.attack = null;
-    this.hero.flinch = 0;
-        this.clearHitReaction(this.hero);
+    this.resetHeroProceduralState();
     this.heroHp = BALANCE.baseHeroHp;
     this.phase = 'RUNNING';
     this.spawnTimer = 0.35;
@@ -1685,8 +1694,7 @@ export class GameEngine {
     this.corpses = [];
     this.primaryCorpse = null;
     this.hero.attack = null;
-    this.hero.flinch = 0;
-        this.clearHitReaction(this.hero);
+    this.resetHeroProceduralState();
     this.tornadoPending = false;
     this.counterBurstLeft = 0;
     this.wave = bossWave;
@@ -1709,6 +1717,7 @@ export class GameEngine {
     );
     this.enemies = [];
     this.hero.attack = null;
+    this.resetHeroProceduralState();
     this.tornadoPending = false;
     this.counterBurstLeft = 0;
     if (this.bossFallback) {
@@ -2029,8 +2038,7 @@ export class GameEngine {
         if (outcome.result === 'perfect') {
           // Perfect Counter: 60ms hit-stop, screen shake, style counter multiplier as a guaranteed crit, cancels the attack.
           this.hero.attack = null;
-          this.hero.flinch = 0;
-        this.clearHitReaction(this.hero);
+          this.resetHeroProceduralState();
           this.hero.counterAnim = COUNTER_ANIM_DURATION;
           const counterStop = BALANCE.hitStopCounterSeconds;
           this.freezeHeroPose(counterStop, false);
@@ -2494,7 +2502,7 @@ export class GameEngine {
     this.corpses = [];
     this.primaryCorpse = null;
     this.hero.attack = null;
-    this.hero.flinch = 1;
+    this.resetHeroProceduralState();
     this.tornadoPending = false;
     this.counterBurstLeft = 0;
     this.bossRuntime = null;
@@ -2907,6 +2915,7 @@ export class GameEngine {
       this.activeStyle = id;
       this.hero.strikeIndex = 0;
       this.hero.attack = null;
+      this.resetHeroProceduralState();
       this.boxingCombo = 0;
       this.boxingHitCount = 0;
       this.tkdAttackCounter = 0;
@@ -2970,6 +2979,7 @@ export class GameEngine {
     if (!WEAPON_BY_ID[id] || !this.isWeaponUnlocked(id)) return false;
     if (this.activeWeapon !== id) {
       this.activeWeapon = id;
+      this.resetHeroProceduralState();
       this.refreshStats();
       this.notify();
     }
