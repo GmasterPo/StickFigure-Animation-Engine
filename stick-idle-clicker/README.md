@@ -51,7 +51,7 @@ src/
     upgrades.ts  upgrade definitions and per-level effects
     styles.ts    All base, hybrid and exotic styles: 20/30/50 strike keyframes,
                  combos, reach px, trail colours, passives and belt perks
-    stances.ts   explicit grounded stance targets and idle motion for every style
+    stances.ts   grounded stance targets and layered phase-offset idle sway per style
     weaponStrikes.ts  per-weapon 20/30/50 swing, thrust and slam keyframes for every armed weapon
     weapons.ts   6 procedural weapons: stats, level scaling (1.18^level), unlock waves, synergies
     enemies.ts   Street Brawler, Riot Shielder, Shadow Assassin, Iron Brute, Acrobat
@@ -91,6 +91,10 @@ src/
    bleed, parry, stun and gold numbers float up as text. Secondary springs add
    head lag, off-hand counterbalance and weapon drag at the final angle stage
    (paused during hitstop and reset on spawn, wave changes and style switches).
+   Idle fighters use a grounded hip weight shift with double-frequency bounce,
+   delayed torso/head counter-tilt and independent guard hand oscillations;
+   the sway blends out during windup/impact and back in during recovery, with a
+   random per-fighter phase offset so the lane never moves in unison.
 
 ## Player health & enemy attack patterns
 

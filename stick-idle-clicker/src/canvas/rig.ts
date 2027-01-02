@@ -6,9 +6,13 @@ import {
   type Keyframe,
   type PoseKey,
   type StrikeDef,
+  type StyleId,
 } from '../data/styles';
 import {
   animateStance,
+  IDLE_DEFAULT_SCALE,
+  IDLE_SWAY,
+  type IdleSwayScale,
   type StanceDef,
   type StanceTargets,
 } from '../data/stances';
@@ -250,8 +254,14 @@ export function computeStancePose(t: StanceTargets): JointPose {
 }
 
 /** Living idle pose for a stance: targets are animated, then solved. */
-export function sampleStancePose(stance: StanceDef, time: number, phase = 0): JointPose {
-  return computeStancePose(animateStance(stance.targets, stance.motion, time, phase));
+export function sampleStancePose(
+  stance: StanceDef,
+  time: number,
+  phase = 0,
+  styleId?: StyleId,
+  weight = 1,
+): JointPose {
+  return computeStancePose(animateStance(stance.targets, stance.motion, time, phase, weight, styleId));
 }
 
 // ------------------------------------------------------- keyframe sampling
@@ -462,18 +472,99 @@ export function sampleWeaponStrikePose(
   };
 }
 
-/** Idle breathing: small offsets that never change the stance. */
-export function sampleIdlePose(idle: JointPose, time: number, phase = 0): JointPose {
-  const b = Math.sin(time * 2.2 + phase);
-  const b2 = Math.sin(time * 1.1 + 0.7 + phase);
+/**
+ * Shift a flat pose's hip while solving both legs back to their planted floor
+ * positions with two-bone IK. The vertical drop is baked into the bent legs so
+ * computeRig's floor anchor keeps the feet locked to the ground plane.
+ */
+function applyGroundedIdleHipShift(pose: JointPose, dx: number, down: number): JointPose {
+  if (Math.abs(dx) < 1e-6 && Math.abs(down) < 1e-6) return pose;
+  const hipFrontRaw: Vec = { x: HIP_WIDTH, y: 0 };
+  const hipBackRaw: Vec = { x: -HIP_WIDTH, y: 0 };
+  const rawAnkleFront = add(
+    hipFrontRaw,
+    add(mul(dir(pose.legFront), THIGH), mul(dir(pose.kneeFront), SHIN)),
+  );
+  const rawAnkleBack = add(
+    hipBackRaw,
+    add(mul(dir(pose.legBack), THIGH), mul(dir(pose.kneeBack), SHIN)),
+  );
+  const oldFront = solveTwoBoneIK(hipFrontRaw, rawAnkleFront, THIGH, SHIN, LEG_POLE);
+  const oldBack = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE);
+  const oldShinFront = angleOf(sub(oldFront.end, oldFront.mid));
+  const oldShinBack = angleOf(sub(oldBack.end, oldBack.mid));
+  const oldPitchFront = oldShinFront + pose.footFront;
+  const oldPitchBack = oldShinBack + pose.footBack;
+
+  const localDelta = rotate({ x: dx, y: down }, -pose.spin);
+  const newFront = solveTwoBoneIK(hipFrontRaw, sub(oldFront.end, localDelta), THIGH, SHIN, LEG_POLE);
+  const newBack = solveTwoBoneIK(hipBackRaw, sub(oldBack.end, localDelta), THIGH, SHIN, LEG_POLE);
+  const newShinFront = angleOf(sub(newFront.end, newFront.mid));
+  const newShinBack = angleOf(sub(newBack.end, newBack.mid));
+
   return {
-    ...idle,
-    torsoLean: idle.torsoLean + b * 1.5 + b2 * 0.5,
-    head: idle.head + b * 0.8,
-    armFront: idle.armFront + b * 1.8,
-    elbowFront: idle.elbowFront + b2 * 1.6,
-    armBack: idle.armBack - b * 1.6,
-    elbowBack: idle.elbowBack - b2 * 1.4,
+    ...pose,
+    hipX: pose.hipX + dx,
+    legFront: angleOf(sub(newFront.mid, hipFrontRaw)),
+    kneeFront: newShinFront,
+    footFront: oldPitchFront - newShinFront,
+    legBack: angleOf(sub(newBack.mid, hipBackRaw)),
+    kneeBack: newShinBack,
+    footBack: oldPitchBack - newShinBack,
+  };
+}
+
+export interface IdlePoseOptions {
+  /** 0..1 sway blend (0 during windup/impact, ramps up in recovery). */
+  weight?: number;
+  /** Frequency/amplitude scaling (grounded bosses, bouncy enemies, etc.). */
+  scale?: IdleSwayScale;
+}
+
+/**
+ * Multi-layered idle motion for flat poses: grounded hip weight shift,
+ * delayed torso/head counter-tilt, and independent guard micro-oscillations.
+ */
+export function sampleIdlePose(
+  idle: JointPose,
+  time: number,
+  phase = 0,
+  options: IdlePoseOptions = {},
+): JointPose {
+  const w = Number.isFinite(options.weight) ? Math.max(0, Math.min(1, options.weight ?? 1)) : 1;
+  const scale = options.scale ?? IDLE_DEFAULT_SCALE;
+  const swayFreq = IDLE_SWAY.swayFreq * scale.freq;
+  const swayPhase = time * swayFreq + phase;
+  const dx = Math.sin(swayPhase) * IDLE_SWAY.swayAmp * scale.sway * w;
+  const down = Math.abs(Math.sin(swayPhase)) * IDLE_SWAY.bounceAmp * scale.bounce * w;
+  const grounded = applyGroundedIdleHipShift(idle, dx, down);
+
+  const upperTime = time - IDLE_SWAY.upperLag;
+  const torsoOffset =
+    Math.sin(upperTime * swayFreq * 1.08 + phase + 0.45) * IDLE_SWAY.torsoAmp * scale.roll * w;
+  const headOffset = -IDLE_SWAY.headCounter * torsoOffset;
+
+  const leadShoulder =
+    Math.sin(upperTime * IDLE_SWAY.leadHandFreq + phase + 0.35) *
+    IDLE_SWAY.leadHandAmp * scale.guard * w;
+  const leadElbow =
+    Math.sin(upperTime * IDLE_SWAY.leadHandFreq * 0.86 + phase + 1.15) *
+    IDLE_SWAY.leadHandAmp * 1.05 * scale.guard * w;
+  const rearShoulder =
+    Math.sin(upperTime * IDLE_SWAY.rearHandFreq + phase * 1.17 + 1.1) *
+    IDLE_SWAY.rearHandAmp * scale.guard * w;
+  const rearElbow =
+    Math.sin(upperTime * IDLE_SWAY.rearHandFreq * 1.12 + phase * 0.9 + 2.0) *
+    IDLE_SWAY.rearHandAmp * 1.05 * scale.guard * w;
+
+  return {
+    ...grounded,
+    torsoLean: idle.torsoLean + torsoOffset,
+    head: idle.head + headOffset,
+    armFront: idle.armFront + leadShoulder,
+    elbowFront: idle.elbowFront + leadElbow,
+    armBack: idle.armBack + rearShoulder,
+    elbowBack: idle.elbowBack + rearElbow,
   };
 }
 

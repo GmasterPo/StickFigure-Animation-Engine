@@ -293,25 +293,140 @@ export function blendStance(a: StanceTargets, b: StanceTargets, w: number): Stan
   return out;
 }
 
-/** Idle breathing, bounce and weight shifts. Feet stay planted (or tap in place). */
-export function animateStance(base: StanceTargets, motion: StanceMotion, time: number, phase = 0): StanceTargets {
-  const bounce = Math.sin(time * motion.bounceSpeed + phase);
-  const sway = Math.sin(time * motion.swaySpeed + phase * 0.6);
-  const roll = Math.sin(time * motion.rollSpeed + phase);
-  const guard = Math.sin(time * motion.guardSpeed + phase);
-  const guardAlt = Math.sin(time * motion.guardSpeed + phase + Math.PI);
+/** Per-style tuning for the layered idle sway system. */
+export interface IdleSwayScale {
+  /** Frequency multiplier for the root sway/bounce. */
+  freq: number;
+  /** Vertical double-bounce amplitude multiplier. */
+  bounce: number;
+  /** Horizontal hip sway amplitude multiplier. */
+  sway: number;
+  /** Torso tilt and counter-head multiplier. */
+  roll: number;
+  /** Guard/hand micro-oscillation multiplier. */
+  guard: number;
+}
+
+export const IDLE_DEFAULT_SCALE: IdleSwayScale = { freq: 1, bounce: 1, sway: 1, roll: 1, guard: 1 };
+export const IDLE_GROUNDED_SCALE: IdleSwayScale = { freq: 0.86, bounce: 0.78, sway: 0.95, roll: 0.82, guard: 0.75 };
+export const IDLE_BOUNCY_SCALE: IdleSwayScale = { freq: 1.1, bounce: 1.12, sway: 1.05, roll: 1.08, guard: 1.1 };
+
+/** Base idle sway parameters (rig units are approximately pixels at H = 100). */
+export const IDLE_SWAY = {
+  upperLag: 0.14,
+  swayFreq: 2.4,
+  swayAmp: 2.4,
+  bounceAmp: 2.8,
+  torsoAmp: 2.0,
+  headCounter: 0.4,
+  handRigPerDeg: 0.42,
+  leadHandFreq: 3.2,
+  leadHandAmp: 3.0,
+  rearHandFreq: 2.7,
+  rearHandAmp: 2.4,
+} as const;
+
+/** Bouncy/rhythmic styles move faster; grounded styles sit heavier and slower. */
+export const IDLE_STYLE_TUNING: Record<StyleId, IdleSwayScale> = {
+  boxing: { freq: 1.08, bounce: 1.12, sway: 1.05, roll: 1.1, guard: 1.12 },
+  taekwondo: { freq: 1.1, bounce: 1.15, sway: 1.0, roll: 1.05, guard: 1.05 },
+  muaythai: { freq: 1.0, bounce: 1.02, sway: 0.95, roll: 1.0, guard: 1.0 },
+  wingchun: { freq: 0.9, bounce: 0.8, sway: 0.88, roll: 0.82, guard: 0.85 },
+  karate: { freq: 0.88, bounce: 0.8, sway: 0.9, roll: 0.85, guard: 0.82 },
+  judo: { freq: 0.86, bounce: 0.78, sway: 1.0, roll: 0.85, guard: 0.78 },
+  kickboxing: { freq: 1.08, bounce: 1.1, sway: 1.0, roll: 1.05, guard: 1.08 },
+  lethwei: { freq: 0.98, bounce: 0.98, sway: 0.92, roll: 0.95, guard: 0.98 },
+  jeetkunedo: { freq: 1.12, bounce: 1.08, sway: 0.98, roll: 1.08, guard: 1.1 },
+  dambe: { freq: 0.96, bounce: 0.95, sway: 1.0, roll: 1.0, guard: 0.9 },
+  kalaripayattu: { freq: 1.05, bounce: 1.05, sway: 1.05, roll: 1.08, guard: 1.0 },
+  bajiquan: { freq: 0.85, bounce: 0.8, sway: 1.0, roll: 0.85, guard: 0.75 },
+  savate: { freq: 1.04, bounce: 0.96, sway: 0.9, roll: 1.0, guard: 0.98 },
+  ditangquan: { freq: 1.0, bounce: 0.96, sway: 1.05, roll: 1.02, guard: 0.92 },
+  panantukan: { freq: 1.06, bounce: 1.02, sway: 0.96, roll: 1.0, guard: 1.04 },
+};
+
+/** Deterministic pseudo-random phase (radians) for enemy/multi-fighter instances. */
+export function idlePhaseForSeed(seed: number): number {
+  const v = Math.sin(seed * 12.9898 + 78.233) * 43758.5453;
+  return (v - Math.floor(v)) * Math.PI * 2;
+}
+
+/**
+ * Sway blend factor 0..1 across a strike: fades out through windup, stays 0 in
+ * impact, then eases back in during recovery so idle motion never blurs a hit.
+ */
+export function idleSwayWeight(
+  progress: number | null,
+  strike: { windupEnd: number; impactEnd: number } | null,
+): number {
+  if (!strike || progress === null || !Number.isFinite(progress)) return 1;
+  const p = Math.max(0, Math.min(1, progress));
+  const windupEnd = Math.max(0.0001, strike.windupEnd);
+  const impactEnd = Math.max(windupEnd + 0.0001, strike.impactEnd);
+  if (p <= 0) return 1;
+  if (p < windupEnd) {
+    const u = p / windupEnd;
+    return 1 - u * u * (3 - 2 * u);
+  }
+  if (p <= impactEnd) return 0;
+  const u = Math.max(0, Math.min(1, (p - impactEnd) / Math.max(0.0001, 1 - impactEnd)));
+  return u * u * (3 - 2 * u);
+}
+
+/**
+ * Multi-layered, phase-offset idle motion.
+ * Root hip sway + double-frequency bounce drive the planted-foot leg IK;
+ * torso, head and guard follow with a 0.14s delay plus independent hand
+ * micro-oscillations. `weight` blends the whole layer away during strikes.
+ */
+export function animateStance(
+  base: StanceTargets,
+  motion: StanceMotion,
+  time: number,
+  phase = 0,
+  weight = 1,
+  styleId?: StyleId,
+): StanceTargets {
+  const w = Number.isFinite(weight) ? Math.max(0, Math.min(1, weight)) : 1;
+  const scale = styleId ? IDLE_STYLE_TUNING[styleId] ?? IDLE_DEFAULT_SCALE : IDLE_DEFAULT_SCALE;
+  const swayFreq = IDLE_SWAY.swayFreq * scale.freq;
+  const swayPhase = time * swayFreq + phase;
+  const swayOffset = Math.sin(swayPhase) * IDLE_SWAY.swayAmp * scale.sway * w;
+  // Positive hipY moves the hip down toward the planted feet; abs(sin) doubles frequency.
+  const bounceOffset = Math.abs(Math.sin(swayPhase)) * IDLE_SWAY.bounceAmp * scale.bounce * w;
+
+  // Upper body follows the root bounce with a short delay.
+  const upperTime = time - IDLE_SWAY.upperLag;
+  const torsoOffset =
+    Math.sin(upperTime * swayFreq * 1.08 + phase + 0.45) * IDLE_SWAY.torsoAmp * scale.roll * w;
+  const headOffset = -IDLE_SWAY.headCounter * torsoOffset;
+  const upperSway =
+    Math.sin(upperTime * swayFreq + phase * 0.9 + 0.3) * IDLE_SWAY.swayAmp * 0.5 * scale.sway * w;
+  // Delayed guard bob follows the body down so hands stay near the guard instead of
+  // pinning to ground-space targets and over-flexing the IK arms.
+  const upperBounce = Math.abs(Math.sin(upperTime * swayFreq + phase)) * IDLE_SWAY.bounceAmp * scale.bounce * w;
+
+  // Independent lead/rear guard micro-oscillations (2-4 degrees equivalent).
+  const leadWave = upperTime * IDLE_SWAY.leadHandFreq + phase + 0.35;
+  const rearWave = upperTime * IDLE_SWAY.rearHandFreq + phase * 1.17 + 1.1;
+  const handScale = IDLE_SWAY.handRigPerDeg * scale.guard * w;
+  const leadY = Math.sin(leadWave) * IDLE_SWAY.leadHandAmp * handScale;
+  const leadX = Math.cos(leadWave * 0.83 + 0.6) * IDLE_SWAY.leadHandAmp * 0.45 * handScale;
+  const rearY = Math.sin(rearWave) * IDLE_SWAY.rearHandAmp * handScale;
+  const rearX = Math.cos(rearWave * 0.77 + 1.4) * IDLE_SWAY.rearHandAmp * 0.4 * handScale;
+
   const tapAmp = motion.footTapAmp ?? 0;
-  const tap = tapAmp !== 0 ? Math.sin(time * (motion.footTapSpeed ?? 5) + phase * 0.35) : 0;
+  const tap = tapAmp !== 0 ? Math.sin(time * (motion.footTapSpeed ?? 5) + phase * 0.35) * tapAmp * w : 0;
   return {
     ...base,
-    hipX: base.hipX + sway * motion.swayAmp,
-    hipY: base.hipY + bounce * motion.bounceAmp,
-    torsoLean: base.torsoLean + roll * motion.rollAmp,
-    head: base.head - roll * motion.rollAmp * 0.35,
-    footFrontPitch: base.footFrontPitch + tap * tapAmp,
-    handFrontX: base.handFrontX + roll * 0.6,
-    handFrontY: base.handFrontY - guard * motion.guardAmp,
-    handBackX: base.handBackX + roll * 0.6,
-    handBackY: base.handBackY - guardAlt * motion.guardAmp * 0.8,
+    hipX: base.hipX + swayOffset,
+    hipY: base.hipY + bounceOffset,
+    torsoLean: base.torsoLean + torsoOffset,
+    head: base.head + headOffset,
+    footFrontPitch: base.footFrontPitch + tap,
+    handFrontX: base.handFrontX + upperSway + leadX,
+    handFrontY: base.handFrontY + upperBounce * 0.82 + leadY,
+    handBackX: base.handBackX + upperSway + rearX,
+    handBackY: base.handBackY + upperBounce * 0.82 + rearY,
   };
 }

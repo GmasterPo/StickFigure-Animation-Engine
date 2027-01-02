@@ -1,7 +1,20 @@
 import { BALANCE } from '../data/balance';
 import { BOSS_BY_ID, BOSS_COUNTER_ZONE_RADIUS, BOSS_STROKE_MULT, type BossId } from '../data/bosses';
 import { ENEMY_BY_ID, type EnemyEmblem, type EnemyWeapon } from '../data/enemies';
-import { STANCE_BLEND_SECONDS, STANCE_DEFS, animateStance, blendStance, type StanceDef, type StanceTargets } from '../data/stances';
+import {
+  IDLE_BOUNCY_SCALE,
+  IDLE_DEFAULT_SCALE,
+  IDLE_GROUNDED_SCALE,
+  STANCE_BLEND_SECONDS,
+  STANCE_DEFS,
+  animateStance,
+  blendStance,
+  idlePhaseForSeed,
+  idleSwayWeight,
+  type IdleSwayScale,
+  type StanceDef,
+  type StanceTargets,
+} from '../data/stances';
 import {
   STYLE_BY_ID,
   type JointPose,
@@ -1662,6 +1675,8 @@ export class CombatRenderer {
   private springPhase: GamePhase | null = null;
   private springStyleId: StyleId | null = null;
   private springWeaponId: WeaponId | null = null;
+  /** Per-spawn idle phase so the hero and enemies never sway in unison. */
+  private heroIdlePhase = Math.random() * Math.PI * 2;
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -1688,9 +1703,22 @@ export class CombatRenderer {
     this.poseGuides = enabled;
   }
 
-  private currentStanceTargets(time: number, nowMs: number): StanceTargets | null {
+  private currentStanceTargets(
+    time: number,
+    nowMs: number,
+    phase: number,
+    weight: number,
+    styleId: StyleId | null,
+  ): StanceTargets | null {
     if (!this.stanceToDef) return null;
-    const animated = animateStance(this.stanceToDef.targets, this.stanceToDef.motion, time);
+    const animated = animateStance(
+      this.stanceToDef.targets,
+      this.stanceToDef.motion,
+      time,
+      phase,
+      weight,
+      styleId ?? undefined,
+    );
     if (!this.stanceFrom) return animated;
     const raw = clamp01((nowMs - this.stanceBlendStartMs) / (STANCE_BLEND_SECONDS * 1000));
     if (raw >= 1) {
@@ -1702,17 +1730,26 @@ export class CombatRenderer {
   }
 
   /** Current animated stance targets, blending from the previous style over ~180 ms. */
-  private resolveStanceTargets(styleId: StyleId, time: number, nowMs: number): StanceTargets {
+  private resolveStanceTargets(
+    styleId: StyleId,
+    time: number,
+    nowMs: number,
+    phase = 0,
+    weight = 1,
+  ): StanceTargets {
     const def = STANCE_DEFS[styleId];
     if (this.stanceStyleId !== styleId) {
       // Snapshot what is on screen now so a style toggle never pops.
-      const previous = this.currentStanceTargets(time, nowMs);
+      const previous = this.currentStanceTargets(time, nowMs, phase, weight, this.stanceStyleId);
       this.stanceFrom = previous;
       this.stanceBlendStartMs = nowMs;
       this.stanceStyleId = styleId;
     }
     this.stanceToDef = def;
-    return this.currentStanceTargets(time, nowMs) ?? animateStance(def.targets, def.motion, time);
+    return (
+      this.currentStanceTargets(time, nowMs, phase, weight, styleId) ??
+      animateStance(def.targets, def.motion, time, phase, weight, styleId)
+    );
   }
 
   /** Reset secondary springs on spawns, wave/phase changes and style/weapon swaps. */
@@ -1722,8 +1759,10 @@ export class CombatRenderer {
     if (waveChanged || phaseChanged) {
       this.heroSprings = createSecondaryMotionState();
       this.enemySprings.clear();
+      this.heroIdlePhase = Math.random() * Math.PI * 2;
     } else if (view.styleId !== this.springStyleId || view.weaponId !== this.springWeaponId) {
       this.heroSprings = createSecondaryMotionState();
+      this.heroIdlePhase = Math.random() * Math.PI * 2;
     }
     this.springWave = view.wave;
     this.springPhase = view.phase;
@@ -1998,33 +2037,47 @@ export class CombatRenderer {
     const weapon = WEAPON_BY_ID[view.weaponId];
     const hero = view.hero;
     const nowMs = typeof performance !== 'undefined' ? performance.now() : view.time * 1000;
-    // Idle, strike start and strike recovery all build on the blended stance so
-    // switching between styles transforms the whole joint chain smoothly.
-    const stancePose = computeStancePose(this.resolveStanceTargets(view.styleId, view.time, nowMs));
-    let pose: JointPose;
     let activeStrike: StrikeDef | null = null;
     let activeWeaponStrike: WeaponStrikeDef | null = null;
+    let strikeProgress: number | null = null;
+    let tapProgress: number | null = null;
     if (hero.attack) {
       activeStrike = hero.attack.strike;
       activeWeaponStrike = weaponStrikeFor(view.weaponId, hero.attack.index);
-      pose = activeWeaponStrike
-        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, hero.attack.progress, activeStrike)
-        : sampleStrikePose(stancePose, hero.attack.strike, hero.attack.progress);
-    } else if (view.phase === 'RUNNING') {
-      pose = runPose(view.time * 9.5);
-    } else if (hero.tapAnim > 0) {
-      const progress = clamp01(1 - hero.tapAnim / hero.tapDuration);
+      strikeProgress = hero.attack.progress;
+    } else if (view.phase !== 'RUNNING' && hero.tapAnim > 0) {
+      tapProgress = clamp01(1 - hero.tapAnim / hero.tapDuration);
       activeStrike = style.strikes[0];
       activeWeaponStrike = weaponStrikeFor(view.weaponId, 0);
+      strikeProgress = tapProgress;
+    }
+    // Idle sway fades out through windup/impact and eases back in during recovery.
+    const swayWindow = activeWeaponStrike
+      ? {
+          windupEnd: activeWeaponStrike.keyframes[1]?.t ?? 0.2,
+          impactEnd: activeWeaponStrike.keyframes[2]?.t ?? 0.5,
+        }
+      : activeStrike;
+    const idleWeight = idleSwayWeight(strikeProgress, swayWindow);
+    // Idle, strike start and strike recovery all build on the blended stance so
+    // switching between styles transforms the whole joint chain smoothly.
+    const stancePose = computeStancePose(
+      this.resolveStanceTargets(view.styleId, view.time, nowMs, this.heroIdlePhase, idleWeight),
+    );
+    let pose: JointPose;
+    if (hero.attack && activeStrike) {
       pose = activeWeaponStrike
-        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, progress, activeStrike)
-        : sampleStrikePose(stancePose, style.strikes[0], progress);
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, hero.attack.progress, activeStrike)
+        : sampleStrikePose(stancePose, activeStrike, hero.attack.progress);
+    } else if (view.phase === 'RUNNING') {
+      pose = runPose(view.time * 9.5);
+    } else if (activeStrike && tapProgress !== null) {
+      pose = activeWeaponStrike
+        ? sampleWeaponStrikePose(stancePose, activeWeaponStrike, tapProgress, activeStrike)
+        : sampleStrikePose(stancePose, activeStrike, tapProgress);
     } else {
       pose = stancePose;
     }
-    // Current attack progress (auto attack or tap strike) feeds the weapon animation.
-    const tapProgress = !hero.attack && hero.tapAnim > 0 ? clamp01(1 - hero.tapAnim / hero.tapDuration) : null;
-    const strikeProgress = hero.attack ? hero.attack.progress : tapProgress;
     if (hero.flinch > 0) pose = applyFlinch(pose, hero.flinch);
     // Secondary springs run on the sampled pose and add their offsets only at
     // the final angle stage, before forward kinematics.
@@ -2533,7 +2586,7 @@ export class CombatRenderer {
     const now = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
     const strike = style.strikes[0];
     const stance = STANCE_DEFS[styleId];
-    const basePose = sampleStancePose(stance, now);
+    const basePose = sampleStancePose(stance, now, 0, styleId);
     const pose = progress === null ? basePose : sampleStrikePose(basePose, strike, progress);
     const rig = computeRig(pose);
     const scale = h / 150;
@@ -2637,19 +2690,31 @@ export class CombatRenderer {
     const lunge = attack ? enemyAttackLunge(attack.strike, attack.progress) : 0;
     const enemyRigScale = rigScale * enemy.scale;
     const lungeRig = !enemy.dying && enemyRigScale > 0 ? (lunge * laneScale) / enemyRigScale : 0;
+    const enemyIdleScale: IdleSwayScale =
+      bossArch?.id === 'juggernaut' || archetype.id === 'brute'
+        ? IDLE_GROUNDED_SCALE
+        : bossArch?.id === 'phantom' || archetype.id === 'assassin' || archetype.id === 'acrobat'
+          ? IDLE_BOUNCY_SCALE
+          : IDLE_DEFAULT_SCALE;
+    const enemyIdlePhase = idlePhaseForSeed(enemy.uid);
+    const enemyIdleWeight = idleSwayWeight(strikeProgress, activeStrike);
+    const animatedIdle = sampleIdlePose(idlePose, view.time, enemyIdlePhase, {
+      weight: enemyIdleWeight,
+      scale: enemyIdleScale,
+    });
     let pose: JointPose;
     if (enemy.dying) {
       pose = knockedPose;
     } else if (telegraphing && bossArch) {
-      pose = sampleStrikePose(idlePose, bossArch.heavy, bossArch.heavy.windupEnd);
+      pose = sampleStrikePose(animatedIdle, bossArch.heavy, bossArch.heavy.windupEnd);
     } else if (enemy.stunned > 0) {
       pose = { ...idlePose, torsoLean: idlePose.torsoLean - 12, head: idlePose.head - 14 };
     } else if (attack) {
-      pose = sampleStrikePose(idlePose, attack.strike, attack.progress);
+      pose = sampleStrikePose(animatedIdle, attack.strike, attack.progress);
     } else if (view.phase === 'RUNNING' || enemy.charging) {
       pose = runPose(enemy.walkCycle + view.time * 8);
     } else {
-      pose = sampleIdlePose(idlePose, view.time + 1.4, enemy.uid * 0.7);
+      pose = animatedIdle;
     }
     if (!enemy.dying && enemy.hitFlash > 0.05) {
       pose = applyFlinch(pose, Math.min(1, enemy.hitFlash * 0.55));
