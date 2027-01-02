@@ -13,6 +13,12 @@ export interface HeroView {
   tapAnim: number;
   tapDuration: number;
   flinch: number;
+  /** Seconds left on the impact hitstop that pauses this fighter's pose timers. */
+  hitstop: number;
+  hitstopDuration: number;
+  /** Seconds left on the defender micro-jitter after being struck (0 if not hit). */
+  hitJitter: number;
+  hitJitterDuration: number;
   /** Seconds left on the Wing Chun parry/chain-punch counter animation. */
   counterAnim: number;
   counterDuration: number;
@@ -47,6 +53,12 @@ export interface EnemyView {
   hitFlash: number;
   dying: boolean;
   attack: EnemyAttackView | null;
+  /** Impact hitstop seconds left (pauses this enemy's pose timers). */
+  hitstop: number;
+  hitstopDuration: number;
+  /** Defender micro-jitter seconds left after being struck (0 if not hit). */
+  hitJitter: number;
+  hitJitterDuration: number;
   scale: number;
   walkCycle: number;
   /** Riot Shielder frontal shield. */

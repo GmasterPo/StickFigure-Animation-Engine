@@ -326,8 +326,117 @@ export function sampleKeyframes(idle: JointPose, keyframes: Keyframe[], progress
   return resolveFrame(idle, last);
 }
 
+// ---------------------------------------------- strike easing and follow-through
+
+/** Peak overshoot of the recovery easeOutBack curve (subtle momentum past guard). */
+export const STRIKE_RECOVERY_OVERSHOOT = 1.15;
+
+/** Per-group phase lag: energy whips from the core out to the limbs. */
+const STRIKE_CHAIN_LAG = {
+  core: 0,
+  shoulders: 0.08,
+  elbows: 0.14,
+  hands: 0.2,
+} as const;
+
+type StrikeChainGroup = keyof typeof STRIKE_CHAIN_LAG;
+
+/** Joint group per pose key. Ankles/feet use the last (hands) lag group. */
+const POSE_CHAIN_GROUP: Record<PoseKey, StrikeChainGroup> = {
+  hipX: 'core',
+  hipY: 'core',
+  spin: 'core',
+  torsoLean: 'core',
+  head: 'core',
+  armFront: 'shoulders',
+  armBack: 'shoulders',
+  legFront: 'shoulders',
+  legBack: 'shoulders',
+  elbowFront: 'elbows',
+  elbowBack: 'elbows',
+  kneeFront: 'elbows',
+  kneeBack: 'elbows',
+  footFront: 'hands',
+  footBack: 'hands',
+};
+
+type StrikePhase = 'windup' | 'impact' | 'recovery';
+
+/** Windup: fast pull-back, holds tension at the apex. */
+function easeOutCubic(t: number): number {
+  const inv = 1 - t;
+  return 1 - inv * inv * inv;
+}
+
+/** Impact: slow start then explosive acceleration into the hit frame. */
+function easeInCubic(t: number): number {
+  return t * t * t;
+}
+
+/** Recovery: slight overshoot past the guard pose, then settles. */
+function easeOutBack(t: number, overshoot: number): number {
+  const inv = t - 1;
+  return 1 + (overshoot + 1) * inv * inv * inv + overshoot * inv * inv;
+}
+
+function easeStrikePhase(t: number, phase: StrikePhase): number {
+  if (phase === 'windup') return easeOutCubic(t);
+  if (phase === 'impact') return easeInCubic(t);
+  return easeOutBack(t, STRIKE_RECOVERY_OVERSHOOT);
+}
+
+/** Lag a local phase progress down the kinematic chain. */
+function lagPhaseProgress(t: number, lag: number): number {
+  if (lag <= 0) return t;
+  return Math.max(0, Math.min(1, (t - lag) / (1 - lag)));
+}
+
+/**
+ * Sample a 4-keyframe strike (stance -> windup -> impact -> stance) with
+ * non-linear phase easing and per-joint follow-through lag. All joints still
+ * reach each keyframe together at phase boundaries, so hit frames stay exact.
+ */
+export function sampleStrikeKeyframes(
+  idle: JointPose,
+  keyframes: Keyframe[],
+  progress: number,
+): JointPose {
+  if (keyframes.length === 0) return idle;
+  const t = Math.max(0, Math.min(1, progress));
+  if (keyframes.length !== 4) return sampleKeyframes(idle, keyframes, t);
+  const first = keyframes[0];
+  const last = keyframes[3];
+  if (t <= first.t) return resolveFrame(idle, first);
+  if (t >= last.t) return resolveFrame(idle, last);
+
+  const phases: StrikePhase[] = ['windup', 'impact', 'recovery'];
+  let index = 0;
+  for (let i = 0; i < 3; i += 1) {
+    if (t <= keyframes[i + 1].t) {
+      index = i;
+      break;
+    }
+  }
+  const fromFrame = keyframes[index];
+  const toFrame = keyframes[index + 1];
+  const span = toFrame.t - fromFrame.t || 1;
+  const localT = Math.max(0, Math.min(1, (t - fromFrame.t) / span));
+  const phase = phases[index];
+  const from = resolveFrame(idle, fromFrame);
+  const to = resolveFrame(idle, toFrame);
+  const out = { ...from };
+  for (const key of POSE_KEYS) {
+    const lag = STRIKE_CHAIN_LAG[POSE_CHAIN_GROUP[key]];
+    const groupT = easeStrikePhase(lagPhaseProgress(localT, lag), phase);
+    out[key] = WRAP_POSE_KEYS.has(key)
+      ? from[key] + shortestAngleDelta(from[key], to[key]) * groupT
+      : from[key] + (to[key] - from[key]) * groupT;
+  }
+  return out;
+}
+
 export function sampleStrikePose(idle: JointPose, strike: StrikeDef, progress: number): JointPose {
-  return sampleKeyframes(idle, strike.keyframes, progress);
+  return sampleStrikeKeyframes(idle, strike.keyframes, progress);
 }
 
 /**
@@ -341,9 +450,9 @@ export function sampleWeaponStrikePose(
   progress: number,
   strike?: StrikeDef | null,
 ): JointPose {
-  const weaponPose = sampleKeyframes(idle, weaponStrike.keyframes, progress);
+  const weaponPose = sampleStrikeKeyframes(idle, weaponStrike.keyframes, progress);
   if (!strike?.signatureBody) return weaponPose;
-  const bodyPose = sampleKeyframes(idle, strike.keyframes, progress);
+  const bodyPose = sampleStrikeKeyframes(idle, strike.keyframes, progress);
   return {
     ...bodyPose,
     armFront: weaponPose.armFront,

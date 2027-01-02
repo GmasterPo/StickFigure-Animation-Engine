@@ -78,7 +78,7 @@ export const BOSS_HEAVY_WINDUP = 1.2;
 /** Perfect Counter window (seconds before the heavy attack lands). */
 export const BOSS_COUNTER_WINDOW = 0.35;
 /** Hit-stop freeze on a Perfect Counter (60ms). */
-export const BOSS_COUNTER_HITSTOP = 0.06;
+export const BOSS_COUNTER_HITSTOP = 0.085;
 /** Perfect Counter deals 5x damage as a guaranteed critical hit (Taekwondo uses TAEKWONDO_COUNTER_DAMAGE_MULT). */
 export const BOSS_COUNTER_DAMAGE_MULT = 5;
 /** Brief stagger applied to the boss after a Perfect Counter. */

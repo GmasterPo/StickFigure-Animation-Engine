@@ -3,7 +3,6 @@ import { BALANCE } from '../data/balance';
 import {
   BOSS_AURA_AUTO_MULT,
   BOSS_BY_ID,
-  BOSS_COUNTER_HITSTOP,
   BOSS_COUNTER_STAGGER,
   BOSS_SCALE,
   BOSS_TIMER_SECONDS,
@@ -254,6 +253,12 @@ interface EnemyState {
   boss: BossId | null;
   /** Challenge Master id when this enemy is a Master duel opponent, else null. */
   masterId: number | null;
+  /** Impact hitstop seconds left: pose progression pauses while > 0. */
+  hitstopTimer: number;
+  hitstopDuration: number;
+  /** Defender micro-jitter seconds left after being struck. */
+  hitJitterTimer: number;
+  hitJitterDuration: number;
 }
 
 interface HeroState {
@@ -262,6 +267,26 @@ interface HeroState {
   flinch: number;
   counterAnim: number;
   strikeIndex: number;
+  /** Impact hitstop seconds left: pose progression pauses while > 0. */
+  hitstopTimer: number;
+  hitstopDuration: number;
+  /** Defender micro-jitter seconds left after being struck. */
+  hitJitterTimer: number;
+  hitJitterDuration: number;
+}
+
+function createHeroState(): HeroState {
+  return {
+    attack: null,
+    tapAnim: 0,
+    flinch: 0,
+    counterAnim: 0,
+    strikeIndex: 0,
+    hitstopTimer: 0,
+    hitstopDuration: 0,
+    hitJitterTimer: 0,
+    hitJitterDuration: 0,
+  };
 }
 
 /** Damage context passed through the hit pipeline. */
@@ -314,7 +339,7 @@ export class GameEngine {
   private corpses: EnemyState[] = [];
   private primaryCorpse: EnemyState | null = null;
   private nextEnemyUid = 1;
-  private hero: HeroState = { attack: null, tapAnim: 0, flinch: 0, counterAnim: 0, strikeIndex: 0 };
+  private hero: HeroState = createHeroState();
   /** Current hero health (enemy hits deal a share of BALANCE.baseHeroHp). */
   private heroHp: number = BALANCE.baseHeroHp;
 
@@ -323,7 +348,6 @@ export class GameEngine {
   private floats: FloatTextView[] = [];
   private particles: ParticleView[] = [];
   private shake = 0;
-  private hitStop = 0;
   private executeFlash = 0;
   private banner: BannerView | null = null;
   private nextEffectId = 1;
@@ -732,12 +756,6 @@ export class GameEngine {
     // One cheap call: counts down the 2x quest boost and checks the local date once per second.
     this.progression.tick(dt, Date.now());
 
-    // Hit-stop: freeze the simulation completely for a few frames.
-    if (this.hitStop > 0) {
-      this.hitStop = Math.max(0, this.hitStop - dt);
-      return;
-    }
-
     this.time += dt;
     this.updateEffects(dt);
     this.tickTimers(dt);
@@ -761,16 +779,16 @@ export class GameEngine {
 
   private tickTimers(dt: number): void {
     this.shake = Math.max(0, this.shake - dt * 2.6);
-    this.hero.flinch = Math.max(0, this.hero.flinch - dt * 3.4);
-    this.hero.tapAnim = Math.max(0, this.hero.tapAnim - dt);
-    this.hero.counterAnim = Math.max(0, this.hero.counterAnim - dt);
     this.executeFlash = Math.max(0, this.executeFlash - dt);
     this.freshStanceTimer = Math.max(0, this.freshStanceTimer - dt);
     if (this.zoneBlend < 1) this.zoneBlend = Math.min(1, this.zoneBlend + dt / ZONE_TINT_SECONDS);
     for (const enemy of [...this.enemies, ...this.corpses]) {
-      enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 8);
-      enemy.recoil *= Math.exp(-dt * 14);
-      if (enemy.recoil < 0.01) enemy.recoil = 0;
+      // Pose timers pause on hitstop so the struck pose holds during the freeze frame.
+      if (enemy.hitstopTimer <= 0) {
+        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 8);
+        enemy.recoil *= Math.exp(-dt * 14);
+        if (enemy.recoil < 0.01) enemy.recoil = 0;
+      }
       enemy.stunTimer = Math.max(0, enemy.stunTimer - dt);
       enemy.knockbackTimer = Math.max(0, enemy.knockbackTimer - dt);
       enemy.vulnTimer = Math.max(0, enemy.vulnTimer - dt);
@@ -778,6 +796,20 @@ export class GameEngine {
         enemy.weakenTimer = Math.max(0, enemy.weakenTimer - dt);
         if (enemy.weakenTimer <= 0) enemy.weakenStacks = 0;
       }
+      enemy.hitstopTimer = Math.max(0, enemy.hitstopTimer - dt);
+      if (enemy.hitstopTimer <= 0) enemy.hitstopDuration = 0;
+      enemy.hitJitterTimer = Math.max(0, enemy.hitJitterTimer - dt);
+      if (enemy.hitJitterTimer <= 0) enemy.hitJitterDuration = 0;
+    }
+    // Per-fighter impact hitstop timers pause pose interpolation, not the render loop.
+    this.hero.hitstopTimer = Math.max(0, this.hero.hitstopTimer - dt);
+    if (this.hero.hitstopTimer <= 0) this.hero.hitstopDuration = 0;
+    this.hero.hitJitterTimer = Math.max(0, this.hero.hitJitterTimer - dt);
+    if (this.hero.hitJitterTimer <= 0) this.hero.hitJitterDuration = 0;
+    if (this.hero.hitstopTimer <= 0) {
+      this.hero.flinch = Math.max(0, this.hero.flinch - dt * 3.4);
+      this.hero.tapAnim = Math.max(0, this.hero.tapAnim - dt);
+      this.hero.counterAnim = Math.max(0, this.hero.counterAnim - dt);
     }
     if (this.banner) {
       this.banner.time += dt;
@@ -982,20 +1014,25 @@ export class GameEngine {
     const target = this.enemies[0];
     if (!target) return;
 
-    // Hero auto-attacks (blocked while stunned by a missed boss counter).
+    // Hero auto-attacks (blocked while stunned by a missed boss counter or in hitstop).
     this.attackCooldown -= dt;
-    if (!this.hero.attack && this.attackCooldown <= 0 && !this.heroStunned) this.startAutoStrike();
+    if (!this.hero.attack && this.attackCooldown <= 0 && !this.heroStunned && this.hero.hitstopTimer <= 0) {
+      this.startAutoStrike();
+    }
     const attack = this.hero.attack;
     if (attack) {
-      attack.elapsed += dt;
-      const interval = this.effectiveInterval();
-      const animationDuration = Math.max(0.05, Math.min(attack.strike.duration, interval * 0.95));
-      attack.progress = Math.min(1, attack.elapsed / animationDuration);
-      if (!attack.hit && attack.progress >= attack.strike.hitAt) {
-        attack.hit = true;
-        this.resolveHeroStrike(attack.strike, 'auto');
+      // Impact hitstop: hold the hero's pose on the hit frame before recovery begins.
+      if (this.hero.hitstopTimer <= 0) {
+        attack.elapsed += dt;
+        const interval = this.effectiveInterval();
+        const animationDuration = Math.max(0.05, Math.min(attack.strike.duration, interval * 0.95));
+        attack.progress = Math.min(1, attack.elapsed / animationDuration);
+        if (!attack.hit && attack.progress >= attack.strike.hitAt) {
+          attack.hit = true;
+          this.resolveHeroStrike(attack.strike, 'auto');
+        }
+        if (attack.progress >= 1 || !this.hero.attack) this.hero.attack = null;
       }
-      if (attack.progress >= 1 || !this.hero.attack) this.hero.attack = null;
     }
 
     if (this.enemies.length === 0 || this.phase !== 'COMBAT') return;
@@ -1046,6 +1083,7 @@ export class GameEngine {
   /** Advance one non-boss enemy's attack: cooldown, windup, hit, combo gap and recovery. */
   private updateEnemyAttack(dt: number, enemy: EnemyState): void {
     if (enemy.stunTimer > 0) return;
+    if (enemy.hitstopTimer > 0) return;
     if (!enemy.attack) {
       enemy.attackCooldown -= dt;
       if (enemy.attackCooldown <= 0) {
@@ -1215,6 +1253,9 @@ export class GameEngine {
         this.spawnFloat(hitX, -104, events.earlyTap ? 'GRAZED · STUN -50%' : 'STUNNED!', 'info');
         this.damageHero(enc.heavyDamage);
         if (this.phase !== 'COMBAT') return;
+        const heavyStop = this.hitstopDuration(true, false);
+        this.freezeEnemyPose(bossEnemy, heavyStop, false);
+        this.freezeHeroPose(heavyStop, true);
       }
     }
 
@@ -1731,6 +1772,10 @@ export class GameEngine {
       slot,
       boss: bossId,
       masterId,
+      hitstopTimer: 0,
+      hitstopDuration: 0,
+      hitJitterTimer: 0,
+      hitJitterDuration: 0,
     };
   }
 
@@ -1809,7 +1854,9 @@ export class GameEngine {
           this.hero.attack = null;
           this.hero.flinch = 0;
           this.hero.counterAnim = COUNTER_ANIM_DURATION;
-          this.hitStop = Math.max(this.hitStop, BOSS_COUNTER_HITSTOP);
+          const counterStop = BALANCE.hitStopCounterSeconds;
+          this.freezeHeroPose(counterStop, false);
+          this.freezeEnemyPose(enemy, counterStop, true);
           this.shake = Math.min(1, this.shake + 0.85);
           const hitX = Math.max(30, enemy.distance * 0.55);
           this.spawnFloat(hitX, -116, 'PERFECT COUNTER!', 'counter');
@@ -1906,8 +1953,11 @@ export class GameEngine {
       passive: false,
       counterKill: isCounter,
     });
-    // Hit-stop fires right at the peak-extension hit frame, with every landed blow.
-    if (dealtToTarget.gt(0)) this.heroHitStop();
+    // Impact hitstop fires at the hit frame: freeze the attacker and jitter the defender.
+    if (dealtToTarget.gt(0)) {
+      const heavyImpact = isCrit || isHeavyHook || isLeadHook || isHeadbutt;
+      this.heroImpactHitstop(target, strike, heavyImpact, isCounter);
+    }
     this.emitEvent({ type: 'hit', weapon: stats.weapon.id, style: style.id, crit: isCrit });
     // Daily quests + Weapon Virtuoso: strikes landed while a Weapon + Style Synergy is active.
     if (stats.synergy !== null) this.applyProgression(this.progression.onSynergyHit());
@@ -2062,10 +2112,45 @@ export class GameEngine {
     }
   }
 
-  /** Brief hit-stop on every landed hero blow; shorter at very high attack speeds. */
-  private heroHitStop(): void {
-    const stop = Math.min(BALANCE.hitStopSeconds, Math.max(0.006, this.effectiveInterval() * 0.2));
-    this.hitStop = Math.max(this.hitStop, stop);
+  /** Impact freeze duration: counter > heavy > standard. */
+  private hitstopDuration(heavy: boolean, counter: boolean): number {
+    if (counter) return BALANCE.hitStopCounterSeconds;
+    return heavy ? BALANCE.hitStopHeavySeconds : BALANCE.hitStopSeconds;
+  }
+
+  /** Freeze the hero's pose timers (attacker or defender) during an impact hitstop. */
+  private freezeHeroPose(duration: number, jitter: boolean): void {
+    this.hero.hitstopTimer = Math.max(this.hero.hitstopTimer, duration);
+    this.hero.hitstopDuration = Math.max(this.hero.hitstopDuration, duration);
+    if (jitter) {
+      this.hero.hitJitterTimer = Math.max(this.hero.hitJitterTimer, duration);
+      this.hero.hitJitterDuration = Math.max(this.hero.hitJitterDuration, duration);
+    }
+  }
+
+  /** Freeze one enemy's pose timers (attacker or defender) during an impact hitstop. */
+  private freezeEnemyPose(enemy: EnemyState, duration: number, jitter: boolean): void {
+    if (enemy.dying) return;
+    enemy.hitstopTimer = Math.max(enemy.hitstopTimer, duration);
+    enemy.hitstopDuration = Math.max(enemy.hitstopDuration, duration);
+    if (jitter) {
+      enemy.hitJitterTimer = Math.max(enemy.hitJitterTimer, duration);
+      enemy.hitJitterDuration = Math.max(enemy.hitJitterDuration, duration);
+    }
+  }
+
+  /** Hero lands a hit: freeze the hero strike pose and jitter/freeze the struck enemy. */
+  private heroImpactHitstop(target: EnemyState | null, strike: StrikeDef, heavy: boolean, counter: boolean): void {
+    const duration = this.hitstopDuration(heavy || strike.heavy, counter);
+    this.freezeHeroPose(duration, false);
+    if (target && !target.dying) this.freezeEnemyPose(target, duration, true);
+  }
+
+  /** Enemy lands a hit: freeze the enemy strike pose and freeze/jitter the hero defender. */
+  private enemyImpactHitstop(enemy: EnemyState, strike: StrikeDef): void {
+    const duration = this.hitstopDuration(strike.heavy, false);
+    this.freezeEnemyPose(enemy, duration, false);
+    this.freezeHeroPose(duration, true);
   }
 
   /** 360-degree Tornado Kick: hits every living enemy in one sweep. */
@@ -2082,7 +2167,11 @@ export class GameEngine {
       this.applyDamage(target, damage, { kind: 'tornado', isCrit, passive: true });
       hitAny = true;
     }
-    if (hitAny) this.heroHitStop();
+    if (hitAny) {
+      const duration = this.hitstopDuration(true, false);
+      this.freezeHeroPose(duration, false);
+      for (const target of targets) this.freezeEnemyPose(target, duration, true);
+    }
     // Tornado's second hit is the same sweep one beat later; this call is it.
   }
 
@@ -2132,6 +2221,7 @@ export class GameEngine {
     const heavyMult = strike.heavy ? BALANCE.enemyHeavyHitMult : 1;
     const damage = BALANCE.baseHeroHp * BALANCE.enemyHitFraction * strike.damageMult * heavyMult * weakenMult;
     this.damageHero(damage);
+    if (this.phase === 'COMBAT') this.enemyImpactHitstop(enemy, strike);
 
     // Twin Tonfas + Muay Thai: reflect 25% of a nominal melee hit based on the
     // attacker's max HP (12%, 18% for heavy strikes) back to the attacker.
@@ -2317,7 +2407,6 @@ export class GameEngine {
     }
 
     if (isCrit || opts.stun) {
-      this.hitStop = Math.max(this.hitStop, BALANCE.hitStopSeconds);
       this.shake = Math.min(1, this.shake + (isCrit ? 0.55 : 0.28));
     }
     if (opts.stun) {
@@ -2791,7 +2880,7 @@ export class GameEngine {
     this.primaryCorpse = null;
     this.floats = [];
     this.particles = [];
-    this.hero = { attack: null, tapAnim: 0, flinch: 0, counterAnim: 0, strikeIndex: 0 };
+    this.hero = createHeroState();
     this.heroHp = BALANCE.baseHeroHp;
     this.boxingCombo = 0;
     this.comboUid = 0;
@@ -2992,6 +3081,10 @@ export class GameEngine {
       hitFlash: enemy.hitFlash,
       dying: enemy.dying,
       attack: enemy.attack ? { strike: enemy.attack.strike, progress: enemy.attack.progress } : null,
+      hitstop: enemy.hitstopTimer,
+      hitstopDuration: enemy.hitstopDuration,
+      hitJitter: enemy.hitJitterTimer,
+      hitJitterDuration: enemy.hitJitterDuration,
       scale: enemy.boss ? BOSS_SCALE : enemy.archetype.scale,
       walkCycle: enemy.walkCycle,
       hasShield: !enemy.boss && !enemy.shieldBroken && (enemy.archetype.shieldReduction ?? 0) > 0,
@@ -3051,6 +3144,10 @@ export class GameEngine {
         tapAnim: this.hero.tapAnim,
         tapDuration: HERO_TAP_DURATION,
         flinch: this.hero.flinch,
+        hitstop: this.hero.hitstopTimer,
+        hitstopDuration: this.hero.hitstopDuration,
+        hitJitter: this.hero.hitJitterTimer,
+        hitJitterDuration: this.hero.hitJitterDuration,
         counterAnim: this.hero.counterAnim,
         counterDuration: COUNTER_ANIM_DURATION,
         freshStance: this.freshStanceTimer,
@@ -3064,7 +3161,11 @@ export class GameEngine {
       floats: this.floats,
       particles: this.particles,
       shake: this.shake,
-      hitStop: this.hitStop,
+      hitStop: Math.max(
+        this.hero.hitstopTimer,
+        ...this.enemies.map((enemy) => enemy.hitstopTimer),
+        ...this.corpses.map((enemy) => enemy.hitstopTimer),
+      ),
       banner: this.banner,
       executeFlash: this.executeFlash,
       executeDuration: EXECUTE_FLASH,

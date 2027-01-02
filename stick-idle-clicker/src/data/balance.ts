@@ -46,8 +46,13 @@ export const BALANCE = {
   enemyApproachPerWave: 2.5,
   maxApproachSpeed: 300,
 
-  // Game feel and persistence.
-  hitStopSeconds: 0.03,
+  // Impact hitstop: pose interpolation freezes while the render loop keeps running.
+  /** Standard landed hit freeze frame (0.035-0.055s range). */
+  hitStopSeconds: 0.045,
+  /** Heavy strike hit freeze frame (0.07-0.09s range). */
+  hitStopHeavySeconds: 0.075,
+  /** Counter hit freeze frame (0.07-0.09s range). */
+  hitStopCounterSeconds: 0.085,
   waveBannerSeconds: 1.6,
   saveIntervalSeconds: 10,
   offlineMinSeconds: 15,

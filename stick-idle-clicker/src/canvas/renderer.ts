@@ -171,6 +171,27 @@ function applyFlinch(pose: JointPose, amount: number): JointPose {
   };
 }
 
+/** Subtle 1-2px torso/head micro-jitter on the defender during impact hitstop. */
+function applyHitJitter(
+  pose: JointPose,
+  time: number,
+  seed: number,
+  remaining: number,
+  duration: number,
+): JointPose {
+  if (remaining <= 0) return pose;
+  const fade = Math.min(1, remaining / Math.max(0.001, duration));
+  const phase = seed * 7.3;
+  const jx = Math.sin(time * 128 + phase) * 1.8 * fade;
+  const jy = Math.cos(time * 157 + phase * 0.6) * 1.4 * fade;
+  return {
+    ...pose,
+    hipX: pose.hipX + jx * 0.55,
+    torsoLean: pose.torsoLean + jx * 0.3,
+    head: pose.head + jy,
+  };
+}
+
 function limb(
   ctx: CanvasRenderingContext2D,
   points: Vec[],
@@ -1952,6 +1973,9 @@ export class CombatRenderer {
       pose = stancePose;
     }
     if (hero.flinch > 0) pose = applyFlinch(pose, hero.flinch);
+    if (hero.hitJitter > 0) {
+      pose = applyHitJitter(pose, view.time, 0.7, hero.hitJitter, hero.hitJitterDuration);
+    }
     const rig = computeRig(pose);
 
     // Current attack progress (auto attack or tap strike) feeds the weapon animation.
@@ -2561,6 +2585,9 @@ export class CombatRenderer {
     }
     if (!enemy.dying && enemy.hitFlash > 0.05) {
       pose = applyFlinch(pose, Math.min(1, enemy.hitFlash * 0.55));
+    }
+    if (!enemy.dying && enemy.hitJitter > 0) {
+      pose = applyHitJitter(pose, view.time, enemy.uid * 0.31 + 1.3, enemy.hitJitter, enemy.hitJitterDuration);
     }
     const rig = computeRig(pose);
     const flash = enemy.dying ? 0 : clamp01(enemy.hitFlash);

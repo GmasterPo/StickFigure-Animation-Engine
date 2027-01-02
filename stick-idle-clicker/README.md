@@ -41,7 +41,7 @@ src/
     game.ts      GameEngine: multi-enemy combat, style passives, belts, economy, save/offline
     instance.ts  shared singleton (+ window.__shadowStick dev hook)
   canvas/
-    rig.ts       forward kinematics and keyframe interpolation
+    rig.ts       forward kinematics, keyframe interpolation and strike easing/stagger
     renderer.ts  Canvas 2D drawing: background, figures, weapons, juice, HUD
   rigMath.ts     shared skeleton proportions, two-bone IK and vector helpers
   data/
@@ -80,7 +80,12 @@ src/
    enemies remain the wave advances and the loop resumes in `RUNNING`.
 4. Tapping/clicking the canvas calls `game.tapAssist()`: an extra strike on its
    own cooldown, independent from the auto-attack timer.
-5. Crits and heavy hits trigger a 30 ms hit-stop and screen shake; damage, splash,
+5. Strikes use non-linear phase easing (fast pull-back, accelerating impact,
+   recovery with slight overshoot) and a staggered joint chain (core leads,
+   shoulders/thighs then elbows/knees then hands/weapons/ankles). Every landed
+   hit triggers a 45 ms per-fighter hit-stop (75 ms heavy, 85 ms counter) that
+   freezes the attacker and defender poses with a small defender jitter while
+   the render loop keeps running; crits add screen shake, and damage, splash,
    bleed, parry, stun and gold numbers float up as text.
 
 ## Player health & enemy attack patterns
