@@ -1,0 +1,281 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Shadow Stick — Google Play Asset Download</title>
+  <style>
+    :root {
+      --ink: #141210;
+      --panel: #1B1815;
+      --card: #231F1B;
+      --line: #5A4A36;
+      --gold: #E2B04A;
+      --gold-soft: #f3d58a;
+      --cinnabar: #C83E2B;
+      --jade: #46A87D;
+      --text: #efe4cf;
+      --muted: #a8967a;
+      --display: Georgia, 'Times New Roman', 'Songti SC', 'Noto Serif CJK SC', serif;
+      --body: ui-sans-serif, system-ui, -apple-system, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+    }
+    * { box-sizing: border-box; }
+    html, body { margin: 0; min-height: 100%; }
+    body {
+      color: var(--text);
+      font-family: var(--body);
+      background:
+        radial-gradient(circle at 50% -10%, rgba(76, 55, 36, 0.55), transparent 46%),
+        var(--ink);
+      -webkit-font-smoothing: antialiased;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 22px 24px;
+      border-bottom: 1px solid rgba(226, 176, 74, 0.3);
+      background: linear-gradient(180deg, rgba(34, 27, 21, 0.96), rgba(20, 18, 16, 0.96));
+    }
+    .brand { display: flex; align-items: center; gap: 13px; }
+    .seal {
+      display: grid;
+      place-items: center;
+      width: 46px;
+      height: 46px;
+      border-radius: 50%;
+      border: 1px solid rgba(255, 220, 160, 0.42);
+      background: radial-gradient(circle at 35% 28%, #e2624c, #C83E2B 58%, #7c2115);
+      color: #f8e9cf;
+      font-family: var(--display);
+      font-size: 24px;
+      font-weight: 700;
+      box-shadow: inset 0 1px 0 rgba(255, 235, 210, 0.28), 0 3px 8px rgba(0, 0, 0, 0.4);
+    }
+    h1 {
+      margin: 0;
+      font-family: var(--display);
+      font-size: 23px;
+      color: #f7e8ca;
+      letter-spacing: 0.02em;
+    }
+    header p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+    a { color: inherit; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      min-height: 46px;
+      padding: 11px 20px;
+      border-radius: 8px;
+      border: 1px solid rgba(226, 176, 74, 0.52);
+      background: linear-gradient(180deg, #2f261d, #1e1813);
+      color: #f0dfbd;
+      font-size: 13px;
+      font-weight: 800;
+      letter-spacing: 0.06em;
+      text-decoration: none;
+      text-transform: uppercase;
+      white-space: nowrap;
+    }
+    .btn:hover { filter: brightness(1.12); }
+    .btn-primary {
+      border-color: rgba(255, 214, 160, 0.56);
+      background: linear-gradient(180deg, #d9543e, #C83E2B 62%, #94291b);
+      color: #fff3df;
+      box-shadow: inset 0 1px 0 rgba(255, 230, 200, 0.3), 0 8px 20px rgba(0, 0, 0, 0.35);
+    }
+    .btn-zip { min-height: 58px; padding: 15px 26px; font-size: 15px; border-radius: 10px; }
+    main { max-width: 1320px; margin: 0 auto; padding: 26px 22px 56px; }
+    .top-download {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px 24px;
+      padding: 22px 24px;
+      margin-bottom: 26px;
+      border: 1px solid rgba(226, 176, 74, 0.55);
+      border-radius: 12px;
+      background:
+        radial-gradient(circle at 8% 0%, rgba(226, 176, 74, 0.16), transparent 55%),
+        linear-gradient(180deg, rgba(50, 40, 29, 0.92), rgba(27, 24, 21, 0.96));
+      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
+    }
+    .top-download h2 {
+      margin: 0 0 6px;
+      font-family: var(--display);
+      font-size: 22px;
+      color: #f7e8ca;
+    }
+    .top-download p { margin: 0; font-size: 12.5px; line-height: 1.5; color: var(--muted); max-width: 640px; }
+    .top-download p strong { color: var(--gold-soft); }
+    .section-head {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      margin: 0 0 12px;
+      font-family: var(--display);
+      font-size: 17px;
+      color: var(--gold-soft);
+    }
+    .section-head::after {
+      content: '';
+      flex: 1;
+      height: 1px;
+      background: linear-gradient(90deg, rgba(226, 176, 74, 0.42), transparent);
+    }
+    .grid { display: grid; gap: 18px; }
+    .grid-top { grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.3fr); align-items: start; }
+    .grid-shots { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+    .asset {
+      display: flex;
+      flex-direction: column;
+      border: 1px solid rgba(90, 74, 54, 0.7);
+      border-radius: 10px;
+      background: linear-gradient(180deg, rgba(43, 37, 31, 0.88), rgba(27, 24, 21, 0.96));
+      box-shadow: 0 10px 26px rgba(0, 0, 0, 0.36);
+      overflow: hidden;
+    }
+    .asset-preview {
+      display: grid;
+      place-items: center;
+      padding: 16px;
+      background: rgba(10, 8, 7, 0.5);
+      flex: 1;
+    }
+    .asset-preview img { display: block; max-width: 100%; height: auto; border-radius: 4px; box-shadow: 0 8px 22px rgba(0, 0, 0, 0.5); }
+    .asset-icon img { width: 100%; max-width: 300px; }
+    .asset-feature img { width: 100%; max-width: 100%; }
+    .asset-shot img { width: 100%; border-radius: 7px; }
+    .asset-info { padding: 13px 14px 14px; border-top: 1px solid rgba(90, 74, 54, 0.42); }
+    .asset-info h3 {
+      margin: 0 0 4px;
+      font-family: var(--display);
+      font-size: 14px;
+      color: #f4e6cd;
+    }
+    .asset-info code {
+      display: inline-block;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 10.5px;
+      color: var(--gold-soft);
+      margin-bottom: 3px;
+    }
+    .asset-info p { margin: 0 0 10px; font-size: 10.5px; color: var(--muted); }
+    .asset-info .btn { min-height: 36px; padding: 8px 13px; font-size: 11px; width: 100%; }
+    .links {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px 18px;
+      justify-content: center;
+      margin-top: 28px;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .links a { color: var(--gold-soft); font-weight: 700; }
+    @media (max-width: 1050px) {
+      .grid-top { grid-template-columns: 1fr; }
+      .grid-shots { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 580px) {
+      .grid-shots { grid-template-columns: 1fr; }
+      header { padding: 16px; }
+      main { padding: 18px 14px 44px; }
+      .top-download { padding: 18px 16px; }
+      .btn-zip { width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <div class="seal" aria-hidden="true">武</div>
+      <div>
+        <h1>Shadow Stick — Google Play Asset Pack</h1>
+        <p>Six pre-rendered PNGs ready to download. No server, script, or internet connection needed.</p>
+      </div>
+    </div>
+    <a class="btn btn-primary" href="./shadow-stick-store-assets.zip" download>Download All (ZIP)</a>
+  </header>
+
+  <main>
+    <section class="top-download">
+      <div>
+        <h2>Get all six store images in one click</h2>
+        <p><strong>Download All (ZIP)</strong> saves one file, <code>shadow-stick-store-assets.zip</code>, with all 6 PNGs inside: the 512 × 512 icon, 1024 × 500 feature graphic, and 4 framed 1080 × 1920 screenshots.</p>
+      </div>
+      <a class="btn btn-primary btn-zip" href="./shadow-stick-store-assets.zip" download>Download All 6 PNGs (ZIP)</a>
+    </section>
+
+    <div class="section-head">Icon &amp; Feature Graphic</div>
+    <div class="grid grid-top">
+      <article class="asset asset-icon">
+        <div class="asset-preview"><img src="./icon-512.png" alt="Shadow Stick 512 pixel store icon" /></div>
+        <div class="asset-info">
+          <h3>Hi-Res Store Icon</h3>
+          <code>icon-512.png</code>
+          <p>512 × 512 px · 32-bit PNG · fully opaque (no transparency)</p>
+          <a class="btn" href="./icon-512.png" download>Download PNG</a>
+        </div>
+      </article>
+      <article class="asset asset-feature">
+        <div class="asset-preview"><img src="./feature-graphic-1024x500.png" alt="Shadow Stick Google Play feature graphic" /></div>
+        <div class="asset-info">
+          <h3>Feature Graphic</h3>
+          <code>feature-graphic-1024x500.png</code>
+          <p>1024 × 500 px · Rustic Wuxia duel scene and safe-zone title block</p>
+          <a class="btn" href="./feature-graphic-1024x500.png" download>Download PNG</a>
+        </div>
+      </article>
+    </div>
+
+    <div class="section-head" style="margin-top: 26px">Framed Phone Screenshots</div>
+    <div class="grid grid-shots">
+      <article class="asset asset-shot">
+        <div class="asset-preview"><img src="./screenshot-1.png" alt="Live arena combat promotional screenshot" /></div>
+        <div class="asset-info">
+          <h3>Live Combat</h3>
+          <code>screenshot-1.png</code>
+          <p>1080 × 1920 px · Fluid Martial Arts Combat</p>
+          <a class="btn" href="./screenshot-1.png" download>Download PNG</a>
+        </div>
+      </article>
+      <article class="asset asset-shot">
+        <div class="asset-preview"><img src="./screenshot-2.png" alt="Stances and belts promotional screenshot" /></div>
+        <div class="asset-info">
+          <h3>Stances &amp; Belts</h3>
+          <code>screenshot-2.png</code>
+          <p>1080 × 1920 px · Unlock &amp; Evolve Stances</p>
+          <a class="btn" href="./screenshot-2.png" download>Download PNG</a>
+        </div>
+      </article>
+      <article class="asset asset-shot">
+        <div class="asset-preview"><img src="./screenshot-3.png" alt="Challenge Master scrolls promotional screenshot" /></div>
+        <div class="asset-info">
+          <h3>Challenge Scrolls</h3>
+          <code>screenshot-3.png</code>
+          <p>1080 × 1920 px · Defeat 15 Challenge Masters</p>
+          <a class="btn" href="./screenshot-3.png" download>Download PNG</a>
+        </div>
+      </article>
+      <article class="asset asset-shot">
+        <div class="asset-preview"><img src="./screenshot-4.png" alt="Trophy shelf promotional screenshot" /></div>
+        <div class="asset-info">
+          <h3>Trophy Shelf</h3>
+          <code>screenshot-4.png</code>
+          <p>1080 × 1920 px · Collect Legendary Relics</p>
+          <a class="btn" href="./screenshot-4.png" download>Download PNG</a>
+        </div>
+      </article>
+    </div>
+
+    <div class="links">
+      <a href="../store-assets.html">Open the Canvas generator to change or re-render these images</a>
+    </div>
+  </main>
+</body>
+</html>

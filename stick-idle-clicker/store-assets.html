@@ -82,16 +82,22 @@
       touch-action: manipulation;
     }
     .btn {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
       min-height: 40px;
       padding: 9px 16px;
       border-radius: 7px;
       border: 1px solid rgba(226, 176, 74, 0.52);
       background: linear-gradient(180deg, #2f261d, #1e1813);
       color: #f0dfbd;
+      font-family: var(--body);
       font-size: 12px;
       font-weight: 800;
       letter-spacing: 0.07em;
+      text-decoration: none;
       text-transform: uppercase;
+      white-space: nowrap;
       transition: transform 0.12s ease, filter 0.12s ease, border-color 0.12s ease;
     }
     .btn:hover { filter: brightness(1.12); border-color: rgba(243, 213, 138, 0.8); }
@@ -122,6 +128,8 @@
       color: var(--muted);
     }
     .intro strong { color: var(--gold-soft); font-weight: 700; }
+    .intro a { color: var(--gold-soft); font-weight: 700; }
+    .intro a:hover { color: #fff6df; }
     .section-title {
       display: flex;
       align-items: center;
@@ -252,14 +260,15 @@
     </div>
     <div class="actions">
       <span id="status" class="status" role="status" aria-live="polite">Rendering previews…</span>
-      <button id="download-all" type="button" class="btn btn-primary">Download All</button>
+      <a class="btn btn-primary" href="store-assets/shadow-stick-store-assets.zip" download>Download All (ZIP)</a>
+      <button id="download-all" type="button" class="btn">Download All</button>
     </div>
   </header>
 
   <main>
     <div class="intro">
-      <span><strong>Exact exports:</strong> 512 × 512 icon (opaque), 1024 × 500 feature graphic, and four 1080 × 1920 promotional screenshots.</span>
-      <span><strong>Offline tool:</strong> this file is not imported by Vite or Capacitor and adds no bytes to the app bundle.</span>
+      <span><strong>Quick download:</strong> <a href="store-assets/shadow-stick-store-assets.zip" download>Download all 6 PNGs as one ZIP</a> · <a href="store-assets/index.html">Open the simple PNG download page</a></span>
+      <span><strong>Exact exports:</strong> 512 × 512 icon (opaque), 1024 × 500 feature graphic, and four 1080 × 1920 promotional screenshots. This file adds no bytes to the app bundle.</span>
     </div>
 
     <div class="section-title">Icon &amp; Feature Graphic <span>Google Play listing</span></div>
