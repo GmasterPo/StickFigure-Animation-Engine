@@ -14,6 +14,7 @@ libraries (Combat, Movement, Physics) all run on this engine and share its rig, 
 ## Download
 
 - [Latest Android debug APK](https://github.com/GmasterPo/StickFigure-Animation-Engine/releases/download/android-debug-latest/app-debug.apk) — newest Shadow Stick debug build from `main`
+- [Download Google Play store assets (ZIP)](https://github.com/GmasterPo/StickFigure-Animation-Engine/raw/main/stick-idle-clicker/store-assets/shadow-stick-store-assets.zip) — icon, feature graphic, and four framed screenshots
 - [Releases page](https://github.com/GmasterPo/StickFigure-Animation-Engine/releases) — all builds and assets
 
 ## Quick start
