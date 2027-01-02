@@ -1,5 +1,5 @@
 import { useGameState } from '../utils/useGameState';
-import { BeltIcon, StyleEmblem } from './Icons';
+import { MartialEmblem } from './MartialEmblem';
 
 /**
  * Compact Active Loadout bar at the top of the idle panel:
@@ -19,10 +19,10 @@ export function LoadoutBar() {
       aria-label="Active loadout"
     >
       <div className="loadout-group loadout-style" style={{ color: style.accent }}>
-        <StyleEmblem emblem={style.emblem} size={15} />
+        <MartialEmblem kind="style" styleId={style.id} size={18} />
         <span className="loadout-name">{style.name}</span>
         <span className="loadout-belt" title={`${stats.belt.name} Belt · Level ${mastery.level}`}>
-          <BeltIcon belt={stats.belt} size={20} />
+          <MartialEmblem kind="belt" belt={stats.belt.id} size={22} />
           <span>{stats.belt.name}</span>
         </span>
       </div>
@@ -30,6 +30,7 @@ export function LoadoutBar() {
         +
       </span>
       <div className="loadout-group loadout-weapon">
+        <MartialEmblem kind="weapon" weaponKind={stats.weapon.icon} size={18} />
         <span className="loadout-name">{stats.weapon.name}</span>
         {stats.weaponLevel > 0 && <span className="loadout-lv">Lv.{stats.weaponLevel}</span>}
       </div>

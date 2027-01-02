@@ -13,7 +13,8 @@ import { HYBRID_STYLES, STYLES, STYLE_BY_ID, type MartialStyle, type StyleId } f
 import { BELTS, STYLE_MASTERY_BONUSES } from '../engine/mastery';
 import { formatDecimal, formatPercent } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
-import { BeltIcon, LockIcon, StyleEmblem } from './Icons';
+import { LockIcon } from './Icons';
+import { MartialEmblem } from './MartialEmblem';
 
 function PerkRow({ belt, text, unlocked }: { belt: (typeof BELTS)[number]; text: string; unlocked: boolean }) {
   return (
@@ -48,7 +49,7 @@ function StyleCard({ style }: { style: MartialStyle }) {
     >
       <div className="detail-head">
         <div className="detail-emblem">
-          <StyleEmblem emblem={style.emblem} />
+          <MartialEmblem kind="style" styleId={style.id} size={26} />
         </div>
         <div className="detail-title">
           <div className="detail-name">
@@ -70,7 +71,7 @@ function StyleCard({ style }: { style: MartialStyle }) {
           data-testid={`belt-${style.id}`}
           title={`${mastery.belt.name} Belt · Style Level ${mastery.level}`}
         >
-          <BeltIcon belt={mastery.belt} size={34} />
+          <MartialEmblem kind="belt" belt={mastery.belt.id} size={34} />
           <div className="belt-badge-text">
             <strong>{mastery.belt.name} Belt</strong>
             <span>Lv. {mastery.level}</span>
@@ -277,7 +278,7 @@ function ExoticCard({ style }: { style: MartialStyle }) {
       >
         <div className="detail-head">
           <div className="detail-emblem">
-            <StyleEmblem emblem={style.emblem} />
+            <MartialEmblem kind="style" styleId={style.id} size={26} />
           </div>
           <div className="detail-title">
             <div className="detail-name">

@@ -4845,3 +4845,56 @@ body {
   }
 }
 
+/* ------------------------------------------ custom martial emblem SVGs */
+
+.martial-emblem {
+  display: block;
+  flex: none;
+  overflow: visible;
+}
+
+.quick-swap-emblem {
+  color: var(--accent, var(--gold));
+  opacity: 0.92;
+}
+
+.quick-swap-btn.active .quick-swap-emblem {
+  color: var(--gold-soft);
+  opacity: 1;
+  filter: drop-shadow(0 0 3px rgba(226, 176, 74, 0.55));
+}
+
+.loadout-style > .martial-emblem {
+  color: var(--jade);
+}
+
+.loadout-belt .martial-emblem {
+  filter: drop-shadow(0 1px 0 rgba(0, 0, 0, 0.35));
+}
+
+.loadout-weapon > .martial-emblem {
+  width: 16px;
+  height: 16px;
+  color: var(--gold-soft);
+}
+
+.detail-emblem .martial-emblem,
+.belt-badge .martial-emblem,
+.upgrade-icon .martial-emblem {
+  filter: drop-shadow(0 1px 1px rgba(0, 0, 0, 0.35));
+}
+
+.detail-emblem.weapon-emblem {
+  color: var(--accent, var(--gold-soft));
+}
+
+.loadout-group {
+  gap: 4px;
+}
+
+.loadout-belt {
+  gap: 4px;
+  padding: 1px 6px 1px 3px;
+}
+
+

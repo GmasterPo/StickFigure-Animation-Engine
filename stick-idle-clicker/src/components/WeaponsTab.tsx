@@ -25,6 +25,7 @@ import type { BuyMode } from '../engine/upgrades';
 import { formatDecimal, formatDeltaPercent, formatMultiplier } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
 import { LockIcon } from './Icons';
+import { MartialEmblem } from './MartialEmblem';
 
 /** Small canvas that draws the weapon with the same procedural code as the hero's hands. */
 function WeaponPreview({ id, trailColor, size = 40 }: { id: WeaponId; trailColor: string; size?: number }) {
@@ -100,8 +101,8 @@ function WeaponCard({ weapon }: { weapon: WeaponDef }) {
       data-testid={`weapon-${weapon.id}`}
     >
       <div className="detail-head">
-        <div className="detail-emblem weapon-preview" title={`${weapon.name} preview`}>
-          <WeaponPreview id={weapon.id} trailColor={stats.style.trailColor} />
+        <div className="detail-emblem weapon-emblem" title={`${weapon.name} emblem`}>
+          <MartialEmblem kind="weapon" weaponKind={weapon.icon} size={26} />
         </div>
         <div className="detail-title">
           <div className="detail-name">
@@ -255,8 +256,8 @@ function ExoticWeaponCard({ weapon }: { weapon: WeaponDef }) {
         }}
       >
         <div className="detail-head">
-          <div className="detail-emblem weapon-preview" title={`${weapon.name} preview`}>
-            <WeaponPreview id={weapon.id} trailColor={stats.style.trailColor} />
+          <div className="detail-emblem weapon-emblem" title={`${weapon.name} emblem`}>
+            <MartialEmblem kind="weapon" weaponKind={weapon.icon} size={26} />
           </div>
           <div className="detail-title">
             <div className="detail-name">
@@ -414,8 +415,6 @@ function ExoticWeaponModal({ weapon, onClose }: { weapon: WeaponDef; onClose: ()
 
 /** Locked Challenge Master reward weapon: shows the reward and its Master gate. */
 function LockedChallengeWeaponCard({ weapon }: { weapon: WeaponDef }) {
-  const game = useGameState();
-  const stats = game.getStats();
   const master = weapon.challengeMasterId ? CHALLENGE_MASTER_BY_ID[weapon.challengeMasterId] : null;
   return (
     <article
@@ -424,8 +423,8 @@ function LockedChallengeWeaponCard({ weapon }: { weapon: WeaponDef }) {
       data-testid={`weapon-${weapon.id}`}
     >
       <div className="detail-head">
-        <div className="detail-emblem weapon-preview" title={`${weapon.name} preview`}>
-          <WeaponPreview id={weapon.id} trailColor={stats.style.trailColor} />
+        <div className="detail-emblem weapon-emblem" title={`${weapon.name} emblem`}>
+          <MartialEmblem kind="weapon" weaponKind={weapon.icon} size={26} />
         </div>
         <div className="detail-title">
           <div className="detail-name">

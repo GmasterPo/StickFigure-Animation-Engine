@@ -4,7 +4,7 @@ import { UPGRADES } from '../data/upgrades';
 import { costAt, type BuyMode } from '../engine/upgrades';
 import { formatDecimal } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
-import { UpgradeIcon } from './Icons';
+import { MartialEmblem } from './MartialEmblem';
 
 const BUY_MODES: { mode: BuyMode; label: string }[] = [
   { mode: 1, label: '1x' },
@@ -56,7 +56,7 @@ export function UpgradesTab() {
               data-testid={`upgrade-${def.id}`}
             >
               <div className="upgrade-icon">
-                <UpgradeIcon id={def.id} />
+                <MartialEmblem kind="upgrade" upgradeId={def.id} size={26} />
               </div>
               <div className="upgrade-info">
                 <div className="upgrade-top">

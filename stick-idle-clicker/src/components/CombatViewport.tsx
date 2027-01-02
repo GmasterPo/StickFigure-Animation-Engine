@@ -3,6 +3,7 @@ import { CombatRenderer } from '../canvas/renderer';
 import { STYLE_BY_ID } from '../data/styles';
 import { game } from '../engine/instance';
 import { useGameState } from '../utils/useGameState';
+import { MartialEmblem } from './MartialEmblem';
 
 /**
  * Handle of the single active combat-viewport rAF loop. A new mount or a Vite
@@ -288,7 +289,7 @@ export function CombatViewport() {
               data-testid={`quick-swap-${id}`}
               title={`Switch to ${style.name}`}
             >
-              <span className="quick-swap-dot" aria-hidden="true" />
+              <MartialEmblem kind="style" styleId={id} size={16} className="quick-swap-emblem" />
               <span className="quick-swap-name">{style.name}</span>
               {game.isFavoriteStyle(id) && (
                 <span className="quick-swap-star" aria-hidden="true">
