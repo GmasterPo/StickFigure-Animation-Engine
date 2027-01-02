@@ -117,6 +117,56 @@ button {
   color: #a7f3d0;
 }
 
+.debug-pills {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  z-index: 5;
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  max-width: calc(100% - 16px);
+}
+
+.debug-pills .pose-guides-toggle {
+  position: static;
+}
+
+.diag-strip {
+  position: absolute;
+  top: 36px;
+  left: 8px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: calc(100% - 16px);
+}
+
+.diag-btn {
+  padding: 3px 7px;
+  border: 1px solid rgba(125, 211, 252, 0.35);
+  border-radius: 999px;
+  background: rgba(8, 12, 24, 0.78);
+  color: #cbd5e1;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.diag-btn.active {
+  border-color: rgba(52, 211, 153, 0.8);
+  background: rgba(6, 78, 59, 0.72);
+  color: #a7f3d0;
+}
+
+.diag-btn-flinch {
+  border-color: rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
+}
+
 /* ------------------------------------------------------------------ panel */
 
 .panel {

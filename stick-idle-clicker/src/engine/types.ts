@@ -215,6 +215,8 @@ export interface GameView {
   weaponId: WeaponId;
   /** Equipped style's belt band colour; tints velocity motion smears. */
   beltColor: string;
+  /** Current hero strike reach in world px (used by the dev hitbox overlay). */
+  heroReach: number;
   /** Dojo Dan rank (0 = unranked). Drives the Chi aura on the canvas. */
   danRank: number;
   hero: HeroView;

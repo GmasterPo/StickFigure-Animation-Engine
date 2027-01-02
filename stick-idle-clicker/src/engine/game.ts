@@ -2020,6 +2020,12 @@ export class GameEngine {
    * Manual bonus strike. Deals immediate damage while fighting, independent of
    * the auto-attack cooldown.
    */
+  /** Dev diagnostic: trigger an additive hero flinch without cancelling the active attack. */
+  debugTriggerFlinch(height: HitHeight): void {
+    const intensity = height === 'high' ? 1.0 : 0.75;
+    this.triggerFlinch(this.hero, intensity, height, false, height === 'high' ? -70 : -40);
+  }
+
   tapAssist(): void {
     const enemy = this.enemies[0];
     // Stage Boss telegraph: the tap becomes a counter attempt.
@@ -3377,6 +3383,7 @@ export class GameEngine {
       styleId: this.activeStyle,
       weaponId: this.activeWeapon,
       beltColor: this.cachedStats.belt.color,
+      heroReach: this.cachedStats.reach,
       danRank: this.danRank,
       hero: {
         attack: this.hero.attack

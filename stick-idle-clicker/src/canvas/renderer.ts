@@ -38,7 +38,9 @@ import {
   withSecondaryOffsets,
   type SecondaryMotionState,
 } from './secondaryMotion';
+import { LEG_LENGTH, LEG_MAX_REACH } from '../rigMath';
 import {
+  JOINT_LIMITS,
   clampFinalJointAngles,
   computeRig,
   computeStancePose,
@@ -277,6 +279,42 @@ function plantedContactX(rig: Rig): number {
   const low = Math.min(front.y, back.y);
   if (high - low <= 6) return (front.x + back.x) * 0.5;
   return front.y >= back.y ? front.x : back.x;
+}
+
+interface DiagClampFlags {
+  torso: number;
+  neck: number;
+  armFront: number;
+  armBack: number;
+  elbowFront: number;
+  elbowBack: number;
+}
+
+const DIAG_NEAR_LIMIT_DEG = 2.5;
+
+/** 0 = free, 1 = near an anatomical limit, 2 = clamp is editing the angle. */
+function angleLimitState(raw: number, limit: { min: number; max: number }): number {
+  if (!Number.isFinite(raw)) return 0;
+  const near = DIAG_NEAR_LIMIT_DEG;
+  if (raw >= limit.min && raw <= limit.max) {
+    return raw <= limit.min + near || raw >= limit.max - near ? 1 : 0;
+  }
+  // Same periodic wrap as clampFinalJointAngles: equivalent orientations are valid.
+  const wrapped = ((((raw - limit.min) % 360) + 360) % 360) + limit.min;
+  if (wrapped <= limit.max) {
+    return wrapped <= limit.min + near || wrapped >= limit.max - near ? 1 : 0;
+  }
+  return 2;
+}
+
+function attackPhaseLabel(
+  progress: number,
+  strike: { windupEnd: number; impactEnd: number },
+): string {
+  const p = clamp01(progress);
+  if (p < strike.windupEnd) return 'windup';
+  if (p <= strike.impactEnd) return 'impact';
+  return 'recovery';
 }
 
 /** Combine style, belt-tier, and weapon accents into a smear tint. */
@@ -1975,6 +2013,41 @@ export class CombatRenderer {
   private readonly heroSmear = new MotionSmearTracker();
   private enemySmears = new Map<number, MotionSmearTracker>();
   private readonly tipScratch: TipPoint = { x: 0, y: 0 };
+  /** Dev-only Rig & Frame Diagnostic Overlay. Off by default: all paths early-return. */
+  private diagnostics = false;
+  private readonly diag = {
+    lastWallMs: 0,
+    emaFrameMs: 16.67,
+    windowPeakMs: 0,
+    spikeUntilMs: 0,
+    lastTextMs: 0,
+    fpsLine: '',
+    peakLine: '',
+    playerLine1: '',
+    playerLine2: '',
+    enemyLine1: '',
+    enemyLine2: '',
+    playerIdle: 0,
+    playerAttackPhase: 'idle',
+    playerHitstop: 0,
+    playerFlinch: 0,
+    playerStyle: '',
+    playerWeapon: '',
+    enemyIdle: 0,
+    enemyAttackPhase: 'none',
+    enemyHitstop: 0,
+    enemyFlinch: 0,
+    enemyName: '—',
+    enemyWeapon: '—',
+  };
+  private readonly clampFlags: DiagClampFlags = {
+    torso: 0,
+    neck: 0,
+    armFront: 0,
+    armBack: 0,
+    elbowFront: 0,
+    elbowBack: 0,
+  };
   private springWave = -1;
   private springPhase: GamePhase | null = null;
   private springStyleId: StyleId | null = null;
@@ -2009,6 +2082,37 @@ export class CombatRenderer {
   /** Dev POSE GUIDES overlay toggle: draws joints, knee angles and the ground line. */
   setPoseGuides(enabled: boolean): void {
     this.poseGuides = enabled;
+  }
+
+  /** Dev Rig & Frame Diagnostic Overlay toggle. Off means zero diagnostic work per frame. */
+  setDiagnostics(enabled: boolean): void {
+    if (this.diagnostics === enabled) return;
+    this.diagnostics = enabled;
+    const d = this.diag;
+    d.lastWallMs = 0;
+    d.emaFrameMs = 16.67;
+    d.windowPeakMs = 0;
+    d.spikeUntilMs = 0;
+    d.lastTextMs = 0;
+    if (!enabled) {
+      d.fpsLine = '';
+      d.peakLine = '';
+      d.playerLine1 = '';
+      d.playerLine2 = '';
+      d.enemyLine1 = '';
+      d.enemyLine2 = '';
+    }
+  }
+
+  /** Record which anatomical clamps edited or nearly edited the pre-clamp pose. */
+  private recordClampFlags(pre: JointPose): void {
+    const f = this.clampFlags;
+    f.torso = angleLimitState(pre.torsoLean, JOINT_LIMITS.torsoLean);
+    f.neck = angleLimitState(pre.head, JOINT_LIMITS.neck);
+    f.armFront = angleLimitState(pre.armFront, JOINT_LIMITS.shoulder);
+    f.armBack = angleLimitState(pre.armBack, JOINT_LIMITS.shoulder);
+    f.elbowFront = angleLimitState(pre.elbowFront, JOINT_LIMITS.elbow);
+    f.elbowBack = angleLimitState(pre.elbowBack, JOINT_LIMITS.elbow);
   }
 
   private currentStanceTargets(
@@ -2161,6 +2265,15 @@ export class CombatRenderer {
     const shakeX = Math.sin(view.time * 93 + 1.3) * shakeAmount * 7 * amp;
     const shakeY = Math.cos(view.time * 71) * shakeAmount * 5.5 * amp;
 
+    if (this.diagnostics) {
+      this.diag.enemyAttackPhase = 'none';
+      this.diag.enemyIdle = 0;
+      this.diag.enemyHitstop = 0;
+      this.diag.enemyFlinch = 0;
+      this.diag.enemyName = '—';
+      this.diag.enemyWeapon = '—';
+    }
+
     ctx.save();
     ctx.translate(shakeX, shakeY);
 
@@ -2179,6 +2292,7 @@ export class CombatRenderer {
     ctx.restore();
 
     this.drawOverlay(view);
+    if (this.diagnostics) this.drawDiagnosticOverlay(view);
   }
 
   // ------------------------------------------------------------ background
@@ -2469,7 +2583,9 @@ export class CombatRenderer {
     });
     pose = withSecondaryOffsets(pose, secondary);
     // Step F: anatomical joint clamps after all angle layers.
+    const heroPreClamp = this.diagnostics ? pose : null;
     pose = clampFinalJointAngles(pose);
+    if (heroPreClamp) this.recordClampFlags(heroPreClamp);
     // Step G: resolve final hip position and both legs with one max-reach IK pass.
     const heroStep = stepBackFactors(hero.stepBackTimer, hero.stepBackDuration);
     pose = resolveFinalLegPose(pose, hipDx, hipDown, heroStep.back, heroStep.lift);
@@ -2701,6 +2817,19 @@ export class CombatRenderer {
     if (this.poseGuides) {
       this.drawPoseGuides(rig, heroX, groundY, rigScale, style, weapon, activeWeaponStrike, activeStrike);
     }
+    if (this.diagnostics) {
+      const d = this.diag;
+      d.playerIdle = idleWeight;
+      d.playerAttackPhase =
+        activeStrike && strikeProgress !== null
+          ? attackPhaseLabel(strikeProgress, swayWindow ?? activeStrike)
+          : 'idle';
+      d.playerHitstop = hero.hitstop;
+      d.playerFlinch = hero.flinchIntensity;
+      d.playerStyle = style.name;
+      d.playerWeapon = weapon.name;
+      this.drawRigDiagnostics(rig, heroX, hipScreenY, rigScale, 1, view.time);
+    }
   }
 
   /** Player HP bar above the hero: green fill, red hit flash, pulsing at low health. */
@@ -2901,11 +3030,12 @@ export class CombatRenderer {
     const action = weaponStrike ? ` · ${weaponStrike.motion.toUpperCase()}` : '';
     const body = strike?.signatureBody ? ` · ${strike.name.toUpperCase()}` : '';
     const label = `POSE GUIDES · ${style.name.toUpperCase()} · ${weapon.name.toUpperCase()}${action}${body}`;
+    const labelY = this.diagnostics ? 64 : 32;
     ctx.lineWidth = 2.5;
     ctx.strokeStyle = 'rgba(3, 7, 15, 0.85)';
-    ctx.strokeText(label, 10, 32);
+    ctx.strokeText(label, 10, labelY);
     ctx.fillStyle = 'rgba(226, 236, 255, 0.9)';
-    ctx.fillText(label, 10, 32);
+    ctx.fillText(label, 10, labelY);
     ctx.restore();
   }
 
@@ -3130,6 +3260,7 @@ export class CombatRenderer {
       pose = idlePose;
     }
     let weaponTilt = 0;
+    let diagEnemyIdle = 0;
     if (!enemy.dying) {
       // Step C: attenuated idle sway.
       const enemyIdleWeight =
@@ -3137,6 +3268,7 @@ export class CombatRenderer {
           ? 0
           : idleSwayWeight(strikeProgress, activeStrike) *
             knockbackIdleAttenuation(enemy.knockbackVx, enemy.knockbackOffset);
+      if (this.diagnostics) diagEnemyIdle = enemyIdleWeight;
       const idleOffsets = sampleIdleSwayOffsets(poseTime, enemyIdlePhase, {
         weight: enemyIdleWeight,
         scale: enemyIdleScale,
@@ -3183,7 +3315,9 @@ export class CombatRenderer {
       pose = withSecondaryOffsets(pose, secondary);
       weaponTilt = secondary.weaponTilt;
       // Step F: anatomical joint clamps after all angle layers.
+      const enemyPreClamp = this.diagnostics ? pose : null;
       pose = clampFinalJointAngles(pose);
+      if (enemyPreClamp) this.recordClampFlags(enemyPreClamp);
       // Step G: resolve final hip position and both legs with one max-reach IK pass.
       const enemyStep = stepBackFactors(enemy.stepBackTimer, enemy.stepBackDuration);
       pose = resolveFinalLegPose(pose, hipDx, hipDown, enemyStep.back, enemyStep.lift);
@@ -3329,6 +3463,227 @@ export class CombatRenderer {
       const headTop = hipScreenY - 82 * enemyRigScale;
       this.drawEnemyHud(enemy, screenX, headTop, archetype.strokeMult, showName);
     }
+    if (this.diagnostics && !enemy.dying) {
+      const d = this.diag;
+      d.enemyIdle = diagEnemyIdle;
+      d.enemyAttackPhase = attack
+        ? attackPhaseLabel(attack.progress, attack.strike)
+        : enemy.stunned > 0
+          ? 'stun'
+          : enemy.charging
+            ? 'charge'
+            : 'idle';
+      d.enemyHitstop = enemy.hitstop;
+      d.enemyFlinch = enemy.flinchIntensity;
+      d.enemyName = enemy.name;
+      d.enemyWeapon = bossArch ? bossArch.id : archetype.weapon;
+      this.drawRigDiagnostics(rig, screenX, enemyHipScreenY, enemyRigScale, -1, view.time);
+    }
+  }
+
+  /** Draw joint dots, leg IK reach gauges and clamp rings over one fighter. */
+  private drawRigDiagnostics(
+    rig: Rig,
+    x: number,
+    hipScreenY: number,
+    scale: number,
+    facing: 1 | -1,
+    time: number,
+  ): void {
+    const { ctx } = this;
+    const f = this.clampFlags;
+    ctx.save();
+    ctx.translate(x, hipScreenY);
+    ctx.scale(facing * scale, scale);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Two-bone leg IK reach gauges: hip -> target ankle.
+    const drawReach = (hip: Vec, ankle: Vec): void => {
+      const d = Math.hypot(ankle.x - hip.x, ankle.y - hip.y);
+      let color = '#22c55e';
+      if (d >= LEG_MAX_REACH - 0.02) color = '#ef4444';
+      else if (d / LEG_LENGTH >= 0.92) color = '#facc15';
+      ctx.globalAlpha = 0.8;
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(hip.x, hip.y);
+      ctx.lineTo(ankle.x, ankle.y);
+      ctx.stroke();
+      ctx.globalAlpha = 0.95;
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(ankle.x, ankle.y, 1.7, 0, TAU);
+      ctx.fill();
+    };
+    drawReach(rig.hipFront, rig.ankleFront);
+    drawReach(rig.hipBack, rig.ankleBack);
+
+    // Tiny color-coded joint dots: hips, torso, neck, shoulders, elbows, knees.
+    ctx.globalAlpha = 1;
+    const dot = (px: number, py: number, r: number, color: string): void => {
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, TAU);
+      ctx.fill();
+    };
+    const spineX = (rig.hip.x + rig.neck.x) * 0.5;
+    const spineY = (rig.hip.y + rig.neck.y) * 0.5;
+    dot(rig.hip.x, rig.hip.y, 1.9, '#4ade80');
+    dot(rig.hipFront.x, rig.hipFront.y, 1.6, '#4ade80');
+    dot(rig.hipBack.x, rig.hipBack.y, 1.6, '#4ade80');
+    dot(spineX, spineY, 1.6, '#22d3ee');
+    dot(rig.neck.x, rig.neck.y, 1.8, '#22d3ee');
+    dot(rig.shoulderFront.x, rig.shoulderFront.y, 1.7, '#60a5fa');
+    dot(rig.shoulderBack.x, rig.shoulderBack.y, 1.7, '#60a5fa');
+    dot(rig.elbowFront.x, rig.elbowFront.y, 1.7, '#fbbf24');
+    dot(rig.elbowBack.x, rig.elbowBack.y, 1.7, '#fbbf24');
+    dot(rig.kneeFront.x, rig.kneeFront.y, 1.8, '#c084fc');
+    dot(rig.kneeBack.x, rig.kneeBack.y, 1.8, '#c084fc');
+
+    // Clamp rings: amber near a limit, flashing red when the clamp edits the angle.
+    const pulse = 0.55 + 0.45 * Math.sin(time * 22);
+    const ring = (px: number, py: number, r: number, state: number): void => {
+      if (state <= 0) return;
+      ctx.globalAlpha = state >= 2 ? 0.55 + 0.45 * pulse : 0.45 + 0.25 * pulse;
+      ctx.strokeStyle = state >= 2 ? '#ef4444' : '#f59e0b';
+      ctx.lineWidth = state >= 2 ? 2 : 1.4;
+      ctx.beginPath();
+      ctx.arc(px, py, r, 0, TAU);
+      ctx.stroke();
+    };
+    ring(spineX, spineY, 10, f.torso);
+    ring(rig.neck.x, rig.neck.y, 7, f.neck);
+    ring(rig.shoulderFront.x, rig.shoulderFront.y, 7, f.armFront);
+    ring(rig.shoulderBack.x, rig.shoulderBack.y, 7, f.armBack);
+    ring(rig.elbowFront.x, rig.elbowFront.y, 7, f.elbowFront);
+    ring(rig.elbowBack.x, rig.elbowBack.y, 7, f.elbowBack);
+    ctx.restore();
+  }
+
+  /**
+   * Dev Rig & Frame Diagnostic HUD + strike hitbox outlines. Only called when
+   * `diagnostics` is on; text strings are rebuilt at most every 100 ms.
+   */
+  private drawDiagnosticOverlay(view: GameView): void {
+    const { ctx, width, height } = this;
+    const d = this.diag;
+    const wall = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const instantMs = d.lastWallMs > 0 ? Math.max(0, wall - d.lastWallMs) : 16.67;
+    d.lastWallMs = wall;
+    d.emaFrameMs += (instantMs - d.emaFrameMs) * 0.12;
+    if (instantMs > d.windowPeakMs) d.windowPeakMs = instantMs;
+    if (instantMs > 16.6) d.spikeUntilMs = wall + 350;
+    if (d.lastTextMs === 0 || wall - d.lastTextMs >= 100) {
+      d.lastTextMs = wall;
+      const fps = d.emaFrameMs > 0.001 ? 1000 / d.emaFrameMs : 0;
+      d.fpsLine = `FPS ${fps.toFixed(1)}  ${d.emaFrameMs.toFixed(1)}ms`;
+      d.peakLine = `PEAK ${d.windowPeakMs.toFixed(1)}ms  ${d.windowPeakMs > 16.6 ? 'SPIKE' : 'OK'}`;
+      d.windowPeakMs = 0;
+      d.playerLine1 = `P ${view.phase} | ${d.playerAttackPhase} | idle ${d.playerIdle.toFixed(2)}`;
+      d.playerLine2 = `  hs ${d.playerHitstop.toFixed(3)} | flinch ${d.playerFlinch.toFixed(2)} | ${d.playerStyle}/${d.playerWeapon}`;
+      d.enemyLine1 = `E ${d.enemyName} | ${d.enemyAttackPhase} | idle ${d.enemyIdle.toFixed(2)}`;
+      d.enemyLine2 = `  hs ${d.enemyHitstop.toFixed(3)} | flinch ${d.enemyFlinch.toFixed(2)} | ${d.enemyWeapon}`;
+    }
+
+    const laneScale = height / 330;
+    const rigScale = laneScale;
+    const heroX = width * BALANCE.heroAnchorX;
+    const groundY = height * 0.83;
+    const top = groundY - 74 * rigScale;
+    const bottom = groundY - 12 * rigScale;
+
+    // Hero active strike hitbox window (impact phase, incl. frozen hit frames).
+    let heroStrike: StrikeDef | null = null;
+    let heroProgress = 0;
+    if (view.hero.attack) {
+      heroStrike = view.hero.attack.strike;
+      heroProgress = view.hero.attack.progress;
+    } else if (view.phase !== 'RUNNING' && view.hero.tapAnim > 0) {
+      heroStrike = STYLE_BY_ID[view.styleId].strikes[0];
+      heroProgress = clamp01(1 - view.hero.tapAnim / Math.max(0.0001, view.hero.tapDuration));
+    }
+    if (heroStrike && heroProgress >= heroStrike.windupEnd && heroProgress <= heroStrike.impactEnd) {
+      const u = clamp01((heroProgress - heroStrike.windupEnd) / Math.max(0.0001, heroStrike.impactEnd - heroStrike.windupEnd));
+      const hx = heroX + view.hero.knockbackOffset * laneScale;
+      const reachX = hx + Math.max(24, view.heroReach) * laneScale;
+      const left = hx + 8 * rigScale;
+      ctx.save();
+      ctx.globalAlpha = 0.45 + 0.55 * u;
+      ctx.fillStyle = 'rgba(56, 189, 248, 0.12)';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 1.4;
+      ctx.setLineDash([5, 4]);
+      ctx.beginPath();
+      ctx.rect(left, top, Math.max(8, reachX - left), bottom - top);
+      ctx.fill();
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(reachX, top - 3);
+      ctx.lineTo(reachX, bottom + 3);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Primary enemy active strike hitbox window.
+    const primary = view.enemy ?? view.enemies[0] ?? null;
+    if (primary && !primary.dying && primary.attack) {
+      const strike = primary.attack.strike;
+      const p = primary.attack.progress;
+      if (p >= strike.windupEnd && p <= strike.impactEnd) {
+        const u = clamp01((p - strike.windupEnd) / Math.max(0.0001, strike.impactEnd - strike.windupEnd));
+        const lunge = enemyAttackLunge(strike, p);
+        const ex = heroX + (primary.distance - lunge) * laneScale + primary.knockbackOffset * laneScale;
+        const left = ex - Math.max(18, primary.distance - 10) * laneScale;
+        ctx.save();
+        ctx.globalAlpha = 0.45 + 0.55 * u;
+        ctx.fillStyle = 'rgba(251, 113, 133, 0.12)';
+        ctx.strokeStyle = '#fb7185';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.rect(left, top, Math.max(8, ex - left), bottom - top);
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
+    // Compact monospace state card, top-right.
+    const spikeActive = wall < d.spikeUntilMs;
+    const cardW = Math.min(270, Math.max(140, width - 16));
+    const cardX = width - cardW - 8;
+    const cardY = 8;
+    const pad = 7;
+    const lineH = 11.5;
+    const cardH = pad * 2 + lineH * 6;
+    ctx.save();
+    roundRect(ctx, cardX, cardY, cardW, cardH, 6);
+    ctx.fillStyle = 'rgba(4, 9, 18, 0.78)';
+    ctx.fill();
+    ctx.strokeStyle = spikeActive ? 'rgba(248, 113, 113, 0.85)' : 'rgba(125, 211, 252, 0.35)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+    ctx.font = '700 8.5px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'top';
+    const maxW = cardW - pad * 2;
+    const tx = cardX + pad;
+    const ty = cardY + pad;
+    ctx.fillStyle = spikeActive ? '#fca5a5' : '#a7f3d0';
+    ctx.fillText(d.fpsLine, tx, ty, maxW);
+    ctx.fillStyle = spikeActive ? '#fdba74' : '#94a3b8';
+    ctx.fillText(d.peakLine, tx, ty + lineH, maxW);
+    ctx.fillStyle = '#bae6fd';
+    ctx.fillText(d.playerLine1, tx, ty + lineH * 2, maxW);
+    ctx.fillText(d.playerLine2, tx, ty + lineH * 3, maxW);
+    ctx.fillStyle = '#fecdd3';
+    ctx.fillText(d.enemyLine1, tx, ty + lineH * 4, maxW);
+    ctx.fillText(d.enemyLine2, tx, ty + lineH * 5, maxW);
+    ctx.restore();
   }
 
   private drawFigure(rig: Rig, opts: FigureOptions): void {
