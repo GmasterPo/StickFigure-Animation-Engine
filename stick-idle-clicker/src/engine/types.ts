@@ -8,11 +8,25 @@ import type { ZoneId } from './waves';
 
 export type GamePhase = 'RUNNING' | 'COMBAT' | 'DYING';
 
+/** Impact zone for the directional additive hit-flinch layer. */
+export type HitHeight = 'high' | 'body';
+
 export interface HeroView {
   attack: { strike: StrikeDef; progress: number; /** Style combo index used to pick the weapon strike. */ index: number } | null;
   tapAnim: number;
   tapDuration: number;
   flinch: number;
+  /** Additive hit-flinch layer: severity scale, remaining time, total duration and hit zone. */
+  flinchIntensity: number;
+  flinchTimer: number;
+  flinchDuration: number;
+  hitHeight: HitHeight;
+  /** Screen-space world-px/s knockback velocity and accumulated visual slide offset. */
+  knockbackVx: number;
+  knockbackOffset: number;
+  /** Procedural rear-foot step-back timer/duration after a heavy knockback hit. */
+  stepBackTimer: number;
+  stepBackDuration: number;
   /** Seconds left on the impact hitstop that pauses this fighter's pose timers. */
   hitstop: number;
   hitstopDuration: number;
@@ -51,6 +65,17 @@ export interface EnemyView {
   rot: number;
   /** 0..1 white hit flash. */
   hitFlash: number;
+  /** Additive hit-flinch layer: severity scale, remaining time, total duration and hit zone. */
+  flinchIntensity: number;
+  flinchTimer: number;
+  flinchDuration: number;
+  hitHeight: HitHeight;
+  /** Screen-space world-px/s knockback velocity and accumulated visual slide offset. */
+  knockbackVx: number;
+  knockbackOffset: number;
+  /** Procedural rear-foot step-back timer/duration after a heavy knockback hit. */
+  stepBackTimer: number;
+  stepBackDuration: number;
   dying: boolean;
   attack: EnemyAttackView | null;
   /** Impact hitstop seconds left (pauses this enemy's pose timers). */

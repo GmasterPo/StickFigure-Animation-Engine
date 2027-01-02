@@ -25,7 +25,7 @@ import {
 } from '../data/styles';
 import { WEAPON_BY_ID, type WeaponDef, type WeaponId } from '../data/weapons';
 import { weaponStrikeFor, type WeaponStrikeDef } from '../data/weaponStrikes';
-import type { BossView, EnemyView, FloatKind, GamePhase, GameView } from '../engine/types';
+import type { BossView, EnemyView, FloatKind, GamePhase, GameView, HitHeight } from '../engine/types';
 import {
   createSecondaryMotionState,
   updateSecondaryMotion,
@@ -33,6 +33,8 @@ import {
   type SecondaryMotionState,
 } from './secondaryMotion';
 import {
+  applyGroundedHipShiftPose,
+  applyStepBackPose,
   computeRig,
   computeStancePose,
   jointAngleDeg,
@@ -181,18 +183,110 @@ const SPEED_STREAKS = [
   { y: 0.66, len: 62, alpha: 0.08, speed: 1.9, shift: 0.21 },
 ];
 
-function applyFlinch(pose: JointPose, amount: number): JointPose {
+// Additive hit-flinch profile (final pose stage only). The curve peaks near
+// 0.42, so these base amplitudes land at the intended peak ranges:
+// high torso lean 12-22 deg, body fold 10-18 deg, hip back 4-10 px,
+// crouch 2-5 px, guard flare 8-14 deg.
+const FLINCH_TORSO_HIGH = 50;
+const FLINCH_TORSO_BODY = 42;
+const FLINCH_TORSO_BACK_MAX = 22;
+const FLINCH_TORSO_FWD_MAX = 18;
+const FLINCH_TOTAL_BACK_MAX = 28;
+const FLINCH_TOTAL_FWD_MAX = 22;
+const FLINCH_HIP_BACK = 20;
+const FLINCH_HIP_BACK_MAX = 10;
+const FLINCH_HIP_DROP = 10;
+const FLINCH_HIP_DROP_MAX = 5;
+const FLINCH_ARM_FLARE = 32;
+const FLINCH_ARM_FLARE_MAX = 14;
+const FLINCH_HEAD_HIGH = 12;
+const FLINCH_HEAD_HIGH_MAX = 6;
+const FLINCH_HEAD_BODY = 6;
+const FLINCH_HEAD_BODY_MAX = 3;
+const KNOCKBACK_LEAN_GAIN = 0.04;
+const KNOCKBACK_LEAN_MAX = 10;
+
+/** Flinch decay shape: fast snap, smooth settle. u = elapsed fraction 0..1. */
+export function flinchCurve(remaining: number, duration: number): number {
+  if (remaining <= 0 || duration <= 0) return 0;
+  const u = clamp01(1 - remaining / duration);
+  return Math.sin(u * Math.PI) * Math.pow(1 - u, 1.5);
+}
+
+export interface HitReactionInput {
+  flinchIntensity: number;
+  flinchTimer: number;
+  flinchDuration: number;
+  hitHeight: HitHeight;
+  knockbackVx: number;
+  /** +1 hero, -1 enemy (renderer flips the enemy rig horizontally). */
+  facing: 1 | -1;
+}
+
+/**
+ * Strictly additive hit reaction: directional flinch, grounded hip buckle,
+ * guard flare, head recoil and knockback momentum lean. Applied after the
+ * authored pose and secondary springs, before forward kinematics.
+ */
+export function applyHitReaction(pose: JointPose, reaction: HitReactionInput): JointPose {
+  const curve = flinchCurve(reaction.flinchTimer, reaction.flinchDuration);
+  const severity = Math.max(0, Math.min(1.35, reaction.flinchIntensity));
+  const k = curve * severity;
+  const high = reaction.hitHeight === 'high';
+  if (k <= 0.0001) {
+    const onlyLean = Math.max(
+      -KNOCKBACK_LEAN_MAX,
+      Math.min(KNOCKBACK_LEAN_MAX, reaction.knockbackVx * KNOCKBACK_LEAN_GAIN * reaction.facing),
+    );
+    if (Math.abs(onlyLean) < 0.0001) return pose;
+    return { ...pose, torsoLean: pose.torsoLean + onlyLean };
+  }
+  const torsoFlinch = high
+    ? -Math.min(FLINCH_TORSO_HIGH * k, FLINCH_TORSO_BACK_MAX)
+    : Math.min(FLINCH_TORSO_BODY * k, FLINCH_TORSO_FWD_MAX);
+  const hipBack = -Math.min(FLINCH_HIP_BACK * k, FLINCH_HIP_BACK_MAX);
+  const hipDrop = Math.min(FLINCH_HIP_DROP * k, FLINCH_HIP_DROP_MAX);
+  const armFlare = high ? Math.min(FLINCH_ARM_FLARE * k, FLINCH_ARM_FLARE_MAX) : 0;
+  const headFlinch = high
+    ? -Math.min(FLINCH_HEAD_HIGH * k, FLINCH_HEAD_HIGH_MAX)
+    : Math.min(FLINCH_HEAD_BODY * k, FLINCH_HEAD_BODY_MAX);
+  const lean = Math.max(
+    -KNOCKBACK_LEAN_MAX,
+    Math.min(KNOCKBACK_LEAN_MAX, reaction.knockbackVx * KNOCKBACK_LEAN_GAIN * reaction.facing),
+  );
+  const torsoDelta = Math.max(
+    -FLINCH_TOTAL_BACK_MAX,
+    Math.min(FLINCH_TOTAL_FWD_MAX, torsoFlinch + lean),
+  );
+  const grounded = applyGroundedHipShiftPose(pose, hipBack, hipDrop);
   return {
-    ...pose,
-    torsoLean: pose.torsoLean - amount * 6,
-    head: pose.head - amount * 5,
-    armFront: pose.armFront + amount * 10,
-    armBack: pose.armBack + amount * 10,
-    hipX: pose.hipX - amount * 3,
+    ...grounded,
+    torsoLean: grounded.torsoLean + torsoDelta,
+    head: grounded.head + headFlinch,
+    armFront: grounded.armFront + armFlare,
+    elbowFront: grounded.elbowFront + armFlare * 0.25,
+    armBack: grounded.armBack - armFlare,
+    elbowBack: grounded.elbowBack - armFlare * 0.25,
   };
 }
 
-/** Subtle 1-2px torso/head micro-jitter on the defender during impact hitstop. */
+/** Step-back envelope: quick lift-and-plant, hold planted, then recover. */
+export function stepBackFactors(timer: number, duration: number): { back: number; lift: number } {
+  if (timer <= 0 || duration <= 0) return { back: 0, lift: 0 };
+  const u = clamp01(1 - timer / duration);
+  const smooth = (t: number): number => {
+    const x = clamp01(t);
+    return x * x * (3 - 2 * x);
+  };
+  const extend = smooth(u / 0.45);
+  const recover = smooth((u - 0.68) / 0.32);
+  const back = extend * (1 - recover);
+  const liftOut = u < 0.55 ? Math.sin(Math.PI * (u / 0.55)) : 0;
+  const liftBack = u > 0.68 ? Math.sin(Math.PI * ((u - 0.68) / 0.32)) * 0.7 : 0;
+  return { back, lift: Math.max(liftOut, liftBack) };
+}
+
+/** Subtle 2-3 frame torso/head micro-vibration on the defender during impact hitstop. */
 function applyHitJitter(
   pose: JointPose,
   time: number,
@@ -1798,6 +1892,8 @@ export class CombatRenderer {
     const laneScale = height / 330;
     const rigScale = laneScale;
     const heroX = width * BALANCE.heroAnchorX;
+    // Visual knockback slide is additive on screen; gameplay reach/distance stay deterministic.
+    const heroScreenX = heroX + view.hero.knockbackOffset * laneScale;
     const groundY = height * 0.83;
 
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -1826,7 +1922,7 @@ export class CombatRenderer {
     for (let i = view.enemies.length - 1; i >= 0; i -= 1) {
       this.drawEnemy(view, view.enemies[i], heroX, groundY, rigScale, laneScale, i === 0);
     }
-    this.drawHero(view, heroX, groundY, rigScale);
+    this.drawHero(view, heroScreenX, groundY, rigScale);
     if (view.boss?.telegraph) this.drawBossTelegraph(view, heroX, groundY, laneScale, rigScale);
     if (view.executeFlash > 0.001) this.drawExecuteSlash(view, groundY);
     this.drawFloats(view, heroX, groundY, laneScale);
@@ -2078,20 +2174,34 @@ export class CombatRenderer {
     } else {
       pose = stancePose;
     }
-    if (hero.flinch > 0) pose = applyFlinch(pose, hero.flinch);
-    // Secondary springs run on the sampled pose and add their offsets only at
+    // Secondary springs run on the authored pose and add their offsets only at
     // the final angle stage, before forward kinematics.
     const secondary = updateSecondaryMotion(this.heroSprings, {
       time: view.time,
       pose,
       paused: hero.hitstop > 0,
       hitJitter: hero.hitJitter,
+      flinchIntensity: hero.flinchIntensity,
+      hitHeight: hero.hitHeight,
       strike: activeStrike,
       progress: strikeProgress,
       weaponStrike: activeWeaponStrike,
       lungeRig: 0,
     });
     pose = withSecondaryOffsets(pose, secondary);
+    // Additive hit-flinch, momentum lean and step-back recover at the final pose stage.
+    pose = applyHitReaction(pose, {
+      flinchIntensity: hero.flinchIntensity,
+      flinchTimer: hero.flinchTimer,
+      flinchDuration: hero.flinchDuration,
+      hitHeight: hero.hitHeight,
+      knockbackVx: hero.knockbackVx,
+      facing: 1,
+    });
+    const heroStep = stepBackFactors(hero.stepBackTimer, hero.stepBackDuration);
+    if (heroStep.back > 0 || heroStep.lift > 0) {
+      pose = applyStepBackPose(pose, heroStep.back, heroStep.lift);
+    }
     if (hero.hitJitter > 0) {
       pose = applyHitJitter(pose, view.time, 0.7, hero.hitJitter, hero.hitJitterDuration);
     }
@@ -2716,9 +2826,6 @@ export class CombatRenderer {
     } else {
       pose = animatedIdle;
     }
-    if (!enemy.dying && enemy.hitFlash > 0.05) {
-      pose = applyFlinch(pose, Math.min(1, enemy.hitFlash * 0.55));
-    }
     let weaponTilt = 0;
     if (!enemy.dying) {
       let springState = this.enemySprings.get(enemy.uid);
@@ -2731,6 +2838,8 @@ export class CombatRenderer {
         pose,
         paused: enemy.hitstop > 0,
         hitJitter: enemy.hitJitter,
+        flinchIntensity: enemy.flinchIntensity,
+        hitHeight: enemy.hitHeight,
         strike: activeStrike,
         progress: strikeProgress,
         weaponStrike: null,
@@ -2738,6 +2847,19 @@ export class CombatRenderer {
       });
       pose = withSecondaryOffsets(pose, secondary);
       weaponTilt = secondary.weaponTilt;
+      // Additive hit-flinch, momentum lean and step-back recover at the final pose stage.
+      pose = applyHitReaction(pose, {
+        flinchIntensity: enemy.flinchIntensity,
+        flinchTimer: enemy.flinchTimer,
+        flinchDuration: enemy.flinchDuration,
+        hitHeight: enemy.hitHeight,
+        knockbackVx: enemy.knockbackVx,
+        facing: -1,
+      });
+      const enemyStep = stepBackFactors(enemy.stepBackTimer, enemy.stepBackDuration);
+      if (enemyStep.back > 0 || enemyStep.lift > 0) {
+        pose = applyStepBackPose(pose, enemyStep.back, enemyStep.lift);
+      }
     }
     if (!enemy.dying && enemy.hitJitter > 0) {
       pose = applyHitJitter(pose, view.time, enemy.uid * 0.31 + 1.3, enemy.hitJitter, enemy.hitJitterDuration);
@@ -2751,7 +2873,7 @@ export class CombatRenderer {
     const near = mixHex(baseNear, '#ffffff', flash * 0.85);
     const far = mixHex(shade(baseFar, 0.8), '#ffffff', flash * 0.75);
     const head = mixHex(baseHead, '#ffffff', flash * 0.85);
-    const screenX = heroX + (enemy.distance - lunge) * laneScale;
+    const screenX = heroX + (enemy.distance - lunge) * laneScale + (enemy.dying ? 0 : enemy.knockbackOffset * laneScale);
 
     this.drawFigure(rig, {
       x: screenX,

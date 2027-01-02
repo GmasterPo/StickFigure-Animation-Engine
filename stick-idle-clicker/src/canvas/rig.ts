@@ -477,7 +477,7 @@ export function sampleWeaponStrikePose(
  * positions with two-bone IK. The vertical drop is baked into the bent legs so
  * computeRig's floor anchor keeps the feet locked to the ground plane.
  */
-function applyGroundedIdleHipShift(pose: JointPose, dx: number, down: number): JointPose {
+export function applyGroundedHipShiftPose(pose: JointPose, dx: number, down: number): JointPose {
   if (Math.abs(dx) < 1e-6 && Math.abs(down) < 1e-6) return pose;
   const hipFrontRaw: Vec = { x: HIP_WIDTH, y: 0 };
   const hipBackRaw: Vec = { x: -HIP_WIDTH, y: 0 };
@@ -514,6 +514,34 @@ function applyGroundedIdleHipShift(pose: JointPose, dx: number, down: number): J
   };
 }
 
+/**
+ * Procedural rear-foot step-back / foot-plant adjustment for knockback recovery.
+ * Moves and lifts the rear ankle target (local -X = backward, local -Y = up) and
+ * re-solves the rear leg with two-bone IK while the front leg stays planted.
+ */
+export function applyStepBackPose(pose: JointPose, back: number, lift: number): JointPose {
+  const b = Math.max(0, Math.min(1, back));
+  const l = Math.max(0, Math.min(1, lift));
+  if (b <= 0.001 && l <= 0.001) return pose;
+  const hipBackRaw: Vec = { x: -HIP_WIDTH, y: 0 };
+  const rawAnkleBack = add(
+    hipBackRaw,
+    add(mul(dir(pose.legBack), THIGH), mul(dir(pose.kneeBack), SHIN)),
+  );
+  const oldBack = solveTwoBoneIK(hipBackRaw, rawAnkleBack, THIGH, SHIN, LEG_POLE);
+  const oldShin = angleOf(sub(oldBack.end, oldBack.mid));
+  const oldPitch = oldShin + pose.footBack;
+  const target = add(oldBack.end, { x: -9 * b, y: -4.5 * l });
+  const newBack = solveTwoBoneIK(hipBackRaw, target, THIGH, SHIN, LEG_POLE);
+  const newShin = angleOf(sub(newBack.end, newBack.mid));
+  return {
+    ...pose,
+    legBack: angleOf(sub(newBack.mid, hipBackRaw)),
+    kneeBack: newShin,
+    footBack: oldPitch - newShin,
+  };
+}
+
 export interface IdlePoseOptions {
   /** 0..1 sway blend (0 during windup/impact, ramps up in recovery). */
   weight?: number;
@@ -537,7 +565,7 @@ export function sampleIdlePose(
   const swayPhase = time * swayFreq + phase;
   const dx = Math.sin(swayPhase) * IDLE_SWAY.swayAmp * scale.sway * w;
   const down = Math.abs(Math.sin(swayPhase)) * IDLE_SWAY.bounceAmp * scale.bounce * w;
-  const grounded = applyGroundedIdleHipShift(idle, dx, down);
+  const grounded = applyGroundedHipShiftPose(idle, dx, down);
 
   const upperTime = time - IDLE_SWAY.upperLag;
   const torsoOffset =

@@ -141,6 +141,10 @@ export interface SecondaryMotionInput {
   paused: boolean;
   /** Defender hit-jitter timer: a rising edge adds a sharp head impulse. */
   hitJitter: number;
+  /** Additive flinch severity used to scale the head impact impulse. */
+  flinchIntensity?: number;
+  /** High/head hits snap the head harder than body hits. */
+  hitHeight?: 'high' | 'body';
   strike: { windupEnd: number; impactEnd: number; keyframes: Keyframe[] } | null;
   progress: number | null;
   weaponStrike: WeaponStrikeDef | null;
@@ -182,6 +186,9 @@ export function updateSecondaryMotion(
 
   const hitTriggered = input.hitJitter > state.prevHitJitter + 0.0001;
   state.prevHitJitter = input.hitJitter;
+  const severity = clamp(input.flinchIntensity ?? 1, 0.25, 1.35);
+  const heightScale = input.hitHeight === 'body' ? 0.35 : 1;
+  const headImpulse = -HEAD_HIT_IMPULSE * severity * heightScale;
   const rawDt = time - state.prevTime;
   state.prevTime = time;
   const dt = Number.isFinite(rawDt) ? Math.min(Math.max(rawDt, 0), 0.033) : 0;
@@ -189,7 +196,7 @@ export function updateSecondaryMotion(
   if (paused) {
     // Hold pose and spring state through impact hitstop. Add a triggered hit
     // impulse to velocity so the head snaps as soon as the freeze releases.
-    if (hitTriggered) state.head.impulse(-HEAD_HIT_IMPULSE);
+    if (hitTriggered) state.head.impulse(headImpulse);
     state.prevTorsoLean = pose.torsoLean;
     state.prevHipX = xPos;
     state.prevArmAngle = armAngle(pose, state.strikeArm);
@@ -201,11 +208,11 @@ export function updateSecondaryMotion(
   }
 
   if (dt <= 0) {
-    if (hitTriggered) state.head.impulse(-HEAD_HIT_IMPULSE);
+    if (hitTriggered) state.head.impulse(headImpulse);
     return currentOffsets(state);
   }
 
-  if (hitTriggered) state.head.impulse(-HEAD_HIT_IMPULSE);
+  if (hitTriggered) state.head.impulse(headImpulse);
 
   // --- core tracking: torso angular velocity and horizontal lunge acceleration.
   const rawTorsoVel = clamp((pose.torsoLean - state.prevTorsoLean) / dt, -900, 900);

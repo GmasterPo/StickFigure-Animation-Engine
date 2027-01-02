@@ -95,6 +95,15 @@ src/
    delayed torso/head counter-tilt and independent guard hand oscillations;
    the sway blends out during windup/impact and back in during recovery, with a
    random per-fighter phase offset so the lane never moves in unison.
+   Damage also drives an additive hit-reaction layer applied at the final pose
+   stage without cancelling attacks or combat state: `sin(t*pi) * (1-t)^1.5`
+   over 0.18-0.28s snaps the body on impact, with high/head hits whipping the
+   torso backward, flaring the guard arms and kicking the head spring, while
+   body hits fold the torso forward and push/crouch the hips through grounded
+   two-bone leg IK. Knockback uses exponentially damped slide velocity with
+   momentum lean, and heavy pushes arm a procedural rear-foot step-back IK
+   plant; hitstop shows a subtle 2-3 frame torso/head micro-vibration before
+   the flinch curve releases.
 
 ## Player health & enemy attack patterns
 

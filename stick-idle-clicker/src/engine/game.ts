@@ -118,6 +118,7 @@ import type {
   GameEvent,
   GamePhase,
   GameView,
+  HitHeight,
   MasterDuelSummary,
   OfflineReport,
   ParticleView,
@@ -135,6 +136,14 @@ const UI_NOTIFY_INTERVAL_MS = 100;
 const MIN_VALID_SAVE_TIMESTAMP = Date.UTC(2020, 0, 1);
 const HOOK_STUN = 0.65;
 const KNOCKBACK_TIME = 1.0;
+// Additive hit-flinch and visual knockback recovery tuning.
+const FLINCH_MIN_SECONDS = 0.18;
+const FLINCH_MAX_SECONDS = 0.28;
+const KNOCKBACK_FRICTION = 7.5;
+const KNOCKBACK_RECOVERY = 4.2;
+const KNOCKBACK_STEP_THRESHOLD = 10;
+const KNOCKBACK_STEP_DURATION = 0.34;
+const KNOCKBACK_STEP_VELOCITY = 150;
 
 // Weapon + style synergy tuning (src/data/weapons.ts holds the texts).
 /** Bare Fists + any style: bonus Style XP fraction (1 + 0.5 x synergyMult). */
@@ -213,7 +222,21 @@ interface EnemyAttackState {
   gap: number;
 }
 
-interface EnemyState {
+interface FlinchKnockbackState {
+  /** Additive hit-flinch layer; the renderer layers it on top of the active pose. */
+  flinchIntensity: number;
+  flinchTimer: number;
+  flinchDuration: number;
+  hitHeight: HitHeight;
+  /** Screen-space world-px/s knockback velocity and accumulated visual slide offset. */
+  knockbackVx: number;
+  knockbackOffset: number;
+  /** Rear-foot step-back window; 0 when idle. */
+  stepBackTimer: number;
+  stepBackDuration: number;
+}
+
+interface EnemyState extends FlinchKnockbackState {
   uid: number;
   archetype: EnemyArchetype;
   hp: Decimal;
@@ -261,7 +284,7 @@ interface EnemyState {
   hitJitterDuration: number;
 }
 
-interface HeroState {
+interface HeroState extends FlinchKnockbackState {
   attack: { strike: StrikeDef; elapsed: number; progress: number; hit: boolean; index: number } | null;
   tapAnim: number;
   flinch: number;
@@ -282,6 +305,14 @@ function createHeroState(): HeroState {
     flinch: 0,
     counterAnim: 0,
     strikeIndex: 0,
+    flinchIntensity: 0,
+    flinchTimer: 0,
+    flinchDuration: 0,
+    hitHeight: 'body',
+    knockbackVx: 0,
+    knockbackOffset: 0,
+    stepBackTimer: 0,
+    stepBackDuration: 0,
     hitstopTimer: 0,
     hitstopDuration: 0,
     hitJitterTimer: 0,
@@ -300,6 +331,60 @@ interface HitOptions {
   passive?: boolean;
   /** Counter kill window (Wing Chun Black Belt +50% gold). */
   counterKill?: boolean;
+  /** Strike that caused the hit, used for flinch height/severity classification. */
+  strike?: StrikeDef;
+  /** Explicit heavy-hit flag for flinch scale/step-back. */
+  heavy?: boolean;
+  hitHeight?: HitHeight;
+  flinchIntensity?: number;
+  knockbackVx?: number;
+}
+
+/** Fast light strikes (jabs/taps/short stabs) get the smallest flinch pulse. */
+function isLightStrike(strike: StrikeDef | null | undefined): boolean {
+  if (!strike) return false;
+  if (strike.damageMult <= 0.8) return true;
+  const id = strike.id.toLowerCase();
+  return id.includes('jab') || id.includes('quick-stab');
+}
+
+function flinchDurationFor(intensity: number): number {
+  const t = Math.max(0, Math.min(1, (intensity - 0.55) / 0.75));
+  return FLINCH_MIN_SECONDS + (FLINCH_MAX_SECONDS - FLINCH_MIN_SECONDS) * t;
+}
+
+/** Classify a strike as a high/head hit or a body/low hit. */
+function hitHeightForStrike(strike: StrikeDef | null | undefined): HitHeight {
+  if (!strike) return 'body';
+  if (strike.special === 'headbutt-stun' || strike.special === 'lead-hook') return 'high';
+  if (
+    strike.trailKind === 'hook-arc' ||
+    strike.trailKind === 'uppercut-arc' ||
+    strike.trailKind === 'slash-marks' ||
+    strike.trailKind === 'shockwave' ||
+    strike.trailKind === 'rope-fist' ||
+    strike.trailKind === 'hammer-strikes'
+  ) {
+    return 'high';
+  }
+  const id = strike.id.toLowerCase();
+  if (
+    id.includes('headbutt') ||
+    id.includes('hook') ||
+    id.includes('haymaker') ||
+    id.includes('elbow') ||
+    id.includes('overhand') ||
+    id.includes('uppercut') ||
+    id.includes('jab') ||
+    id.includes('cross') ||
+    id.includes('punch') ||
+    id.includes('palm') ||
+    id.includes('slash') ||
+    id.includes('stab')
+  ) {
+    return 'high';
+  }
+  return 'body';
 }
 
 /**
@@ -783,12 +868,6 @@ export class GameEngine {
     this.freshStanceTimer = Math.max(0, this.freshStanceTimer - dt);
     if (this.zoneBlend < 1) this.zoneBlend = Math.min(1, this.zoneBlend + dt / ZONE_TINT_SECONDS);
     for (const enemy of [...this.enemies, ...this.corpses]) {
-      // Pose timers pause on hitstop so the struck pose holds during the freeze frame.
-      if (enemy.hitstopTimer <= 0) {
-        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 8);
-        enemy.recoil *= Math.exp(-dt * 14);
-        if (enemy.recoil < 0.01) enemy.recoil = 0;
-      }
       enemy.stunTimer = Math.max(0, enemy.stunTimer - dt);
       enemy.knockbackTimer = Math.max(0, enemy.knockbackTimer - dt);
       enemy.vulnTimer = Math.max(0, enemy.vulnTimer - dt);
@@ -798,6 +877,14 @@ export class GameEngine {
       }
       enemy.hitstopTimer = Math.max(0, enemy.hitstopTimer - dt);
       if (enemy.hitstopTimer <= 0) enemy.hitstopDuration = 0;
+      // Pose, flinch and knockback timers pause on hitstop so the struck pose
+      // holds during the freeze frame and releases cleanly afterwards.
+      if (enemy.hitstopTimer <= 0) {
+        enemy.hitFlash = Math.max(0, enemy.hitFlash - dt * 8);
+        enemy.recoil *= Math.exp(-dt * 14);
+        if (enemy.recoil < 0.01) enemy.recoil = 0;
+        this.advanceHitReaction(enemy, dt);
+      }
       enemy.hitJitterTimer = Math.max(0, enemy.hitJitterTimer - dt);
       if (enemy.hitJitterTimer <= 0) enemy.hitJitterDuration = 0;
     }
@@ -810,11 +897,82 @@ export class GameEngine {
       this.hero.flinch = Math.max(0, this.hero.flinch - dt * 3.4);
       this.hero.tapAnim = Math.max(0, this.hero.tapAnim - dt);
       this.hero.counterAnim = Math.max(0, this.hero.counterAnim - dt);
+      this.advanceHitReaction(this.hero, dt);
     }
     if (this.banner) {
       this.banner.time += dt;
       if (this.banner.time >= this.banner.duration) this.banner = null;
     }
+  }
+
+  /** Start the procedural rear-foot step-back window. */
+  private startStepBack(target: FlinchKnockbackState): void {
+    target.stepBackTimer = Math.max(target.stepBackTimer, KNOCKBACK_STEP_DURATION);
+    target.stepBackDuration = KNOCKBACK_STEP_DURATION;
+  }
+
+  /** Add horizontal knockback velocity and arm the step-back when the hit is heavy/fast enough. */
+  private addKnockback(target: FlinchKnockbackState, vx: number, heavy: boolean): void {
+    target.knockbackVx += vx;
+    if (
+      heavy ||
+      Math.abs(target.knockbackOffset) >= KNOCKBACK_STEP_THRESHOLD ||
+      Math.abs(target.knockbackVx) >= KNOCKBACK_STEP_VELOCITY
+    ) {
+      this.startStepBack(target);
+    }
+  }
+
+  /** Trigger the additive hit-flinch layer without touching attack or combat state. */
+  private triggerFlinch(
+    target: FlinchKnockbackState,
+    intensity: number,
+    hitHeight: HitHeight,
+    heavy: boolean,
+    knockbackVx: number,
+  ): void {
+    const clamped = Math.max(0.25, Math.min(1.35, intensity));
+    target.flinchIntensity = target.flinchTimer > 0 ? Math.max(target.flinchIntensity, clamped) : clamped;
+    target.flinchDuration = flinchDurationFor(clamped);
+    target.flinchTimer = target.flinchDuration;
+    target.hitHeight = hitHeight;
+    this.addKnockback(target, knockbackVx, heavy);
+  }
+
+  /** Advance flinch, knockback slide friction and step-back timers while not in hitstop. */
+  private advanceHitReaction(target: FlinchKnockbackState, dt: number): void {
+    if (target.flinchTimer > 0) {
+      target.flinchTimer = Math.max(0, target.flinchTimer - dt);
+      if (target.flinchTimer <= 0) target.flinchIntensity = 0;
+    }
+    target.knockbackVx *= Math.exp(-KNOCKBACK_FRICTION * dt);
+    target.knockbackOffset += target.knockbackVx * dt;
+    target.knockbackOffset *= Math.exp(-KNOCKBACK_RECOVERY * dt);
+    if (Math.abs(target.knockbackOffset) < 0.01 && Math.abs(target.knockbackVx) < 0.01) {
+      target.knockbackOffset = 0;
+      target.knockbackVx = 0;
+    }
+    if (
+      Math.abs(target.knockbackOffset) >= KNOCKBACK_STEP_THRESHOLD &&
+      Math.abs(target.knockbackVx) > 25 &&
+      target.stepBackTimer <= 0
+    ) {
+      this.startStepBack(target);
+    }
+    if (target.stepBackTimer > 0) {
+      target.stepBackTimer = Math.max(0, target.stepBackTimer - dt);
+    }
+  }
+
+  private clearHitReaction(target: FlinchKnockbackState): void {
+    target.flinchIntensity = 0;
+    target.flinchTimer = 0;
+    target.flinchDuration = 0;
+    target.hitHeight = 'body';
+    target.knockbackVx = 0;
+    target.knockbackOffset = 0;
+    target.stepBackTimer = 0;
+    target.stepBackDuration = 0;
   }
 
   private updateEffects(dt: number): void {
@@ -1241,6 +1399,7 @@ export class GameEngine {
       if (parried) {
         enc.heroStun = 0;
         this.hero.flinch = 0;
+        this.clearHitReaction(this.hero);
         this.hero.counterAnim = COUNTER_ANIM_DURATION;
         this.emitEvent({ type: 'parry' });
         this.spawnFloat(hitX, -104, 'PARRY!', 'parry');
@@ -1251,7 +1410,13 @@ export class GameEngine {
         this.spawnFloat(hitX, -104, 'DODGE', 'info');
       } else {
         this.spawnFloat(hitX, -104, events.earlyTap ? 'GRAZED · STUN -50%' : 'STUNNED!', 'info');
-        this.damageHero(enc.heavyDamage);
+        const bossHeavy = bossEnemy.boss ? BOSS_BY_ID[bossEnemy.boss].heavy : null;
+        this.damageHero(enc.heavyDamage, {
+          intensity: 1.2,
+          hitHeight: hitHeightForStrike(bossHeavy),
+          heavy: true,
+          knockbackVx: -220,
+        });
         if (this.phase !== 'COMBAT') return;
         const heavyStop = this.hitstopDuration(true, false);
         this.freezeEnemyPose(bossEnemy, heavyStop, false);
@@ -1381,6 +1546,7 @@ export class GameEngine {
     this.particles = [];
     this.hero.attack = null;
     this.hero.flinch = 0;
+        this.clearHitReaction(this.hero);
     this.hero.counterAnim = 0;
     this.hero.strikeIndex = 0;
     this.bossRuntime = null;
@@ -1438,6 +1604,7 @@ export class GameEngine {
     this.primaryCorpse = null;
     this.hero.attack = null;
     this.hero.flinch = 0;
+        this.clearHitReaction(this.hero);
     this.heroHp = BALANCE.baseHeroHp;
     this.phase = 'RUNNING';
     this.spawnTimer = 0.35;
@@ -1483,6 +1650,7 @@ export class GameEngine {
     this.primaryCorpse = null;
     this.hero.attack = null;
     this.hero.flinch = 0;
+        this.clearHitReaction(this.hero);
     this.heroHp = BALANCE.baseHeroHp;
     this.phase = 'RUNNING';
     this.spawnTimer = 0.35;
@@ -1518,6 +1686,7 @@ export class GameEngine {
     this.primaryCorpse = null;
     this.hero.attack = null;
     this.hero.flinch = 0;
+        this.clearHitReaction(this.hero);
     this.tornadoPending = false;
     this.counterBurstLeft = 0;
     this.wave = bossWave;
@@ -1751,6 +1920,14 @@ export class GameEngine {
       rotVel: 0,
       hitFlash: 0,
       recoil: 0,
+      flinchIntensity: 0,
+      flinchTimer: 0,
+      flinchDuration: 0,
+      hitHeight: 'body',
+      knockbackVx: 0,
+      knockbackOffset: 0,
+      stepBackTimer: 0,
+      stepBackDuration: 0,
       dying: false,
       dyingTime: 0,
       attack: null,
@@ -1853,6 +2030,7 @@ export class GameEngine {
           // Perfect Counter: 60ms hit-stop, screen shake, style counter multiplier as a guaranteed crit, cancels the attack.
           this.hero.attack = null;
           this.hero.flinch = 0;
+        this.clearHitReaction(this.hero);
           this.hero.counterAnim = COUNTER_ANIM_DURATION;
           const counterStop = BALANCE.hitStopCounterSeconds;
           this.freezeHeroPose(counterStop, false);
@@ -1873,6 +2051,10 @@ export class GameEngine {
             kind: 'counter',
             isCrit: true,
             passive: true,
+            flinchIntensity: 1.35,
+            hitHeight: 'high',
+            heavy: true,
+            knockbackVx: 220,
           });
         } else if (outcome.result === 'early') {
           // Early tap: no counter strike, but the incoming stun is halved.
@@ -1945,6 +2127,7 @@ export class GameEngine {
         ? HOOK_STUN
         : 0;
     const hitDistance = target.distance;
+    const heavyImpact = isCrit || isHeavyHook || isLeadHook || isHeadbutt || strike.heavy;
     const dealtToTarget = this.applyDamage(target, damage, {
       kind: source,
       isCrit,
@@ -1952,10 +2135,11 @@ export class GameEngine {
       stunSeconds,
       passive: false,
       counterKill: isCounter,
+      strike,
+      heavy: heavyImpact,
     });
     // Impact hitstop fires at the hit frame: freeze the attacker and jitter the defender.
     if (dealtToTarget.gt(0)) {
-      const heavyImpact = isCrit || isHeavyHook || isLeadHook || isHeadbutt;
       this.heroImpactHitstop(target, strike, heavyImpact, isCounter);
     }
     this.emitEvent({ type: 'hit', weapon: stats.weapon.id, style: style.id, crit: isCrit });
@@ -1978,6 +2162,7 @@ export class GameEngine {
         if (!target.dying && !target.boss) {
           target.distance = preDistance + BALANCE.knockbackPx;
           target.knockbackTimer = KNOCKBACK_TIME;
+          this.addKnockback(target, 240, false);
         }
         const splash = damage.mul(0.6);
         const victims = this.enemies.filter(
@@ -2005,6 +2190,7 @@ export class GameEngine {
         // Stage Bosses are too heavy to launch far.
         target.distance += launch * (target.boss ? 0.2 : 1);
         target.knockbackTimer = LAUNCH_TIME;
+        this.addKnockback(target, 320 * (target.boss ? 0.2 : 1), !target.boss);
         this.spawnFloat(Math.max(20, target.distance - 12), -86, 'LAUNCH!', 'info');
         this.spawnSparks(target.distance, -56, 8, style.trailColor, 150);
       }
@@ -2108,6 +2294,8 @@ export class GameEngine {
         stun: true,
         stunSeconds,
         passive: true,
+        heavy: true,
+        hitHeight: 'body',
       });
     }
   }
@@ -2164,7 +2352,7 @@ export class GameEngine {
       const isCrit = Math.random() < stats.critChance;
       const base = stats.damage.mul(strike.damageMult);
       const damage = isCrit ? base.mul(stats.critDamage) : base;
-      this.applyDamage(target, damage, { kind: 'tornado', isCrit, passive: true });
+      this.applyDamage(target, damage, { kind: 'tornado', isCrit, passive: true, strike, heavy: true });
       hitAny = true;
     }
     if (hitAny) {
@@ -2220,7 +2408,16 @@ export class GameEngine {
     // damage data, the heavy flag and weaken. Parry/evasion already avoided the hit above.
     const heavyMult = strike.heavy ? BALANCE.enemyHeavyHitMult : 1;
     const damage = BALANCE.baseHeroHp * BALANCE.enemyHitFraction * strike.damageMult * heavyMult * weakenMult;
-    this.damageHero(damage);
+    const isHeavy = strike.heavy;
+    const light = isLightStrike(strike);
+    const intensity = isHeavy ? 1.05 : light ? 0.55 : 0.75;
+    const knockback = isHeavy ? -190 : light ? -45 : -45 - Math.min(55, 40 * strike.damageMult);
+    this.damageHero(damage, {
+      intensity,
+      hitHeight: hitHeightForStrike(strike),
+      heavy: isHeavy,
+      knockbackVx: knockback,
+    });
     if (this.phase === 'COMBAT') this.enemyImpactHitstop(enemy, strike);
 
     // Twin Tonfas + Muay Thai: reflect 25% of a nominal melee hit based on the
@@ -2267,11 +2464,19 @@ export class GameEngine {
   }
 
   /** Apply enemy hit damage to the hero's HP pool (flinch, number and knockout). */
-  private damageHero(rawDamage: number): void {
+  private damageHero(
+    rawDamage: number,
+    opts: { intensity?: number; hitHeight?: HitHeight; heavy?: boolean; knockbackVx?: number } = {},
+  ): void {
     if (this.phase !== 'COMBAT' || rawDamage <= 0) return;
     const damage = Math.max(1, Math.round(rawDamage));
     this.heroHp = Math.max(0, this.heroHp - damage);
     this.hero.flinch = 1;
+    const heavy = opts.heavy ?? false;
+    const intensity = opts.intensity ?? (heavy ? 1.05 : 0.7);
+    const height = opts.hitHeight ?? 'body';
+    const knockbackVx = opts.knockbackVx ?? (heavy ? -180 : -70);
+    this.triggerFlinch(this.hero, intensity, height, heavy, knockbackVx);
     this.spawnFloat(16, -108, `-${damage}`, 'hurt');
     this.spawnSparks(0, -58, 5, '#fb7185', 120);
     if (this.heroHp <= 0) this.knockoutHero();
@@ -2388,6 +2593,23 @@ export class GameEngine {
       this.shake = Math.min(1, this.shake + 0.4);
     }
     enemy.recoil = Math.min(16, enemy.recoil + (isCrit ? 9 : 4) + (opts.stun ? 6 : 0));
+
+    const strike = opts.strike;
+    const isHeavyHit = Boolean(opts.heavy ?? (strike?.heavy || isCrit || opts.stun || opts.kind === 'tornado'));
+    const isCounter = opts.kind === 'counter';
+    const isBleed = opts.kind === 'bleed';
+    let intensity = opts.flinchIntensity;
+    if (intensity === undefined) {
+      if (isCounter) intensity = isCrit ? 1.3 : 1.1;
+      else if (isHeavyHit) intensity = 1.0;
+      else if (isBleed) intensity = 0.35;
+      else if (opts.kind === 'splash' || opts.kind === 'reflect') intensity = 0.45;
+      else if (opts.kind === 'tap' || isLightStrike(strike)) intensity = 0.55;
+      else intensity = 0.7;
+    }
+    const hitHeight = opts.hitHeight ?? hitHeightForStrike(strike);
+    const knockback = opts.knockbackVx ?? (isBleed ? 0 : isCounter ? (isCrit ? 220 : 185) : isHeavyHit ? 185 : intensity <= 0.55 ? 35 : 65);
+    this.triggerFlinch(enemy, intensity, hitHeight, isHeavyHit || isCounter, knockback);
 
     if (opts.kind !== 'bleed') {
       const slot = this.floats.length % 3;
@@ -3079,6 +3301,14 @@ export class GameEngine {
       y: enemy.y,
       rot: enemy.rot,
       hitFlash: enemy.hitFlash,
+      flinchIntensity: enemy.flinchIntensity,
+      flinchTimer: enemy.flinchTimer,
+      flinchDuration: enemy.flinchDuration,
+      hitHeight: enemy.hitHeight,
+      knockbackVx: enemy.knockbackVx,
+      knockbackOffset: enemy.knockbackOffset,
+      stepBackTimer: enemy.stepBackTimer,
+      stepBackDuration: enemy.stepBackDuration,
       dying: enemy.dying,
       attack: enemy.attack ? { strike: enemy.attack.strike, progress: enemy.attack.progress } : null,
       hitstop: enemy.hitstopTimer,
@@ -3144,6 +3374,14 @@ export class GameEngine {
         tapAnim: this.hero.tapAnim,
         tapDuration: HERO_TAP_DURATION,
         flinch: this.hero.flinch,
+        flinchIntensity: this.hero.flinchIntensity,
+        flinchTimer: this.hero.flinchTimer,
+        flinchDuration: this.hero.flinchDuration,
+        hitHeight: this.hero.hitHeight,
+        knockbackVx: this.hero.knockbackVx,
+        knockbackOffset: this.hero.knockbackOffset,
+        stepBackTimer: this.hero.stepBackTimer,
+        stepBackDuration: this.hero.stepBackDuration,
         hitstop: this.hero.hitstopTimer,
         hitstopDuration: this.hero.hitstopDuration,
         hitJitter: this.hero.hitJitterTimer,
