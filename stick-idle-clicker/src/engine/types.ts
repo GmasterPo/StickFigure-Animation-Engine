@@ -213,6 +213,8 @@ export interface GameView {
   scroll: number;
   styleId: StyleId;
   weaponId: WeaponId;
+  /** Equipped style's belt band colour; tints velocity motion smears. */
+  beltColor: string;
   /** Dojo Dan rank (0 = unranked). Drives the Chi aura on the canvas. */
   danRank: number;
   hero: HeroView;

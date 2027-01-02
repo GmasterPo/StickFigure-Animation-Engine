@@ -3376,6 +3376,7 @@ export class GameEngine {
       scroll: this.scroll,
       styleId: this.activeStyle,
       weaponId: this.activeWeapon,
+      beltColor: this.cachedStats.belt.color,
       danRank: this.danRank,
       hero: {
         attack: this.hero.attack

@@ -28,6 +28,11 @@ import { WEAPON_BY_ID, type WeaponDef, type WeaponId } from '../data/weapons';
 import { weaponStrikeFor, type WeaponStrikeDef } from '../data/weaponStrikes';
 import type { BossView, EnemyView, FloatKind, GamePhase, GameView, HitHeight } from '../engine/types';
 import {
+  MotionSmearTracker,
+  drawMotionSmears,
+  smearWindowIntensity,
+} from './motionSmear';
+import {
   createSecondaryMotionState,
   updateSecondaryMotion,
   withSecondaryOffsets,
@@ -145,6 +150,9 @@ interface FigureOptions {
   rotate?: number;
   offsetY?: number;
   groundShadow?: boolean;
+  /** Render-only elastic scale applied around the ground contact point. */
+  squashX?: number;
+  squashY?: number;
 }
 
 /** Joint anchors needed to draw a weapon, in rig units. Rig satisfies this shape. */
@@ -206,6 +214,169 @@ const FLINCH_HEAD_BODY = 6;
 const FLINCH_HEAD_BODY_MAX = 3;
 const KNOCKBACK_LEAN_GAIN = 0.04;
 const KNOCKBACK_LEAN_MAX = 10;
+
+// Render-only elastic squash/stretch around the planted-foot midpoint.
+const SQUASH_WINDUP_X = 1.03;
+const SQUASH_WINDUP_Y = 0.96;
+const SQUASH_IMPACT_X = 0.97;
+const SQUASH_IMPACT_Y = 1.04;
+const SQUASH_RECOVERY_SECONDS = 0.08;
+
+export interface StrikeSquash {
+  x: number;
+  y: number;
+}
+
+/**
+ * Elastic scale for a strike: coil at the windup apex, brief extension on the
+ * hit frame (held while hitstop freezes the pose), then settle to 1,1 over the
+ * first 0.08s of recovery. Render-time only: physics and IK never see this.
+ */
+export function strikeSquash(
+  progress: number | null,
+  strike: { windupEnd: number; impactEnd: number } | null,
+  durationSeconds = 0,
+  frozen = false,
+): StrikeSquash {
+  if (progress === null || !strike || !Number.isFinite(progress)) return { x: 1, y: 1 };
+  const p = clamp01(progress);
+  const windupEnd = Math.max(0.0001, strike.windupEnd);
+  const impactEnd = Math.max(windupEnd + 0.0001, strike.impactEnd);
+  if (p <= windupEnd) {
+    const u = clamp01(p / windupEnd);
+    const coil = u * u * (3 - 2 * u);
+    return { x: 1 + (SQUASH_WINDUP_X - 1) * coil, y: 1 + (SQUASH_WINDUP_Y - 1) * coil };
+  }
+  const dur = durationSeconds > 0.0001 ? durationSeconds : 1;
+  const recoveryElapsed = p > impactEnd ? (p - impactEnd) * dur : 0;
+  if (frozen && p >= impactEnd - 0.02 && (p <= impactEnd || recoveryElapsed < SQUASH_RECOVERY_SECONDS)) {
+    return { x: SQUASH_IMPACT_X, y: SQUASH_IMPACT_Y };
+  }
+  if (p <= impactEnd) {
+    const u = clamp01((p - windupEnd) / (impactEnd - windupEnd));
+    const k = u * u * (3 - 2 * u);
+    return {
+      x: SQUASH_WINDUP_X + (SQUASH_IMPACT_X - SQUASH_WINDUP_X) * k,
+      y: SQUASH_WINDUP_Y + (SQUASH_IMPACT_Y - SQUASH_WINDUP_Y) * k,
+    };
+  }
+  if (recoveryElapsed >= SQUASH_RECOVERY_SECONDS) return { x: 1, y: 1 };
+  const k = clamp01(recoveryElapsed / SQUASH_RECOVERY_SECONDS);
+  const settle = k * k * (3 - 2 * k);
+  return {
+    x: SQUASH_IMPACT_X + (1 - SQUASH_IMPACT_X) * settle,
+    y: SQUASH_IMPACT_Y + (1 - SQUASH_IMPACT_Y) * settle,
+  };
+}
+
+/** Midpoint between planted feet in rig units; falls back to the lower foot in a kick. */
+function plantedContactX(rig: Rig): number {
+  const front = rig.ankleFront.y >= rig.toeFront.y ? rig.ankleFront : rig.toeFront;
+  const back = rig.ankleBack.y >= rig.toeBack.y ? rig.ankleBack : rig.toeBack;
+  const high = Math.max(front.y, back.y);
+  const low = Math.min(front.y, back.y);
+  if (high - low <= 6) return (front.x + back.x) * 0.5;
+  return front.y >= back.y ? front.x : back.x;
+}
+
+/** Combine style, belt-tier, and weapon accents into a smear tint. */
+function smearTint(
+  styleColor: string,
+  strikeColor: string | undefined,
+  weapon: WeaponDef | null,
+  beltColor?: string,
+): string {
+  let color = strikeColor || styleColor;
+  if (weapon && weapon.draw.kind !== 'fist' && weapon.draw.kind !== 'brass') {
+    color = mixHex(color, weapon.draw.accent, 0.4);
+  }
+  if (beltColor) color = mixHex(color, beltColor, 0.2);
+  return color;
+}
+
+interface TipPoint {
+  x: number;
+  y: number;
+}
+
+/** Lead-hand weapon tip in final rig space; false for unarmed weapons. */
+function heroWeaponTip(rig: Rig, weapon: WeaponDef, tiltDeg: number, out: TipPoint): boolean {
+  const kind = weapon.draw.kind;
+  if (kind === 'fist' || kind === 'brass') return false;
+  const raw = forearmVector(rig.handFront, rig.handTipFront, rig.forearmFrontAngle);
+  let dx = raw.x;
+  let dy = raw.y;
+  if (tiltDeg !== 0) {
+    const a = tiltDeg * DEG;
+    const c = Math.cos(a);
+    const s = Math.sin(a);
+    dx = raw.x * c + raw.y * s;
+    dy = -raw.x * s + raw.y * c;
+  }
+  const nx = -dy;
+  const ny = dx;
+  let along = weapon.draw.length;
+  let normal = 0;
+  switch (kind) {
+    case 'staff':
+      along = weapon.draw.length * 0.5;
+      break;
+    case 'nunchucks':
+      along = weapon.draw.length * 2 + 11.5;
+      break;
+    case 'tonfas':
+      along = weapon.draw.length - weapon.draw.grip;
+      break;
+    case 'blade':
+      along = weapon.draw.length + 2.5;
+      normal = -5.2;
+      break;
+    case 'takoba':
+      along = weapon.draw.length + 3.2;
+      break;
+    case 'pudao':
+      along = weapon.draw.length + 26;
+      break;
+    case 'meteorhammer':
+      along = weapon.draw.length + 10;
+      break;
+    case 'karambit':
+      along = weapon.draw.length * 0.75;
+      break;
+    default:
+      along = weapon.draw.length;
+      break;
+  }
+  out.x = rig.handFront.x + dx * along + nx * normal;
+  out.y = rig.handFront.y + dy * along + ny * normal;
+  return true;
+}
+
+/** Lead-hand enemy weapon tip in final rig space; false for shield/fists. */
+function enemyWeaponTip(
+  rig: Rig,
+  enemyWeapon: EnemyWeapon,
+  boss: BossId | null,
+  tiltDeg: number,
+  out: TipPoint,
+): boolean {
+  let along = 0;
+  if (boss) {
+    if (boss === 'juggernaut') along = 52;
+    else if (boss === 'phantom') along = 66;
+    else return false;
+  } else if (enemyWeapon === 'club') {
+    along = 44;
+  } else if (enemyWeapon === 'daggers') {
+    along = 20;
+  } else {
+    return false;
+  }
+  const angle = (rig.forearmFrontAngle + tiltDeg) * DEG;
+  out.x = rig.handFront.x + Math.sin(angle) * along;
+  out.y = rig.handFront.y + Math.cos(angle) * along;
+  return true;
+}
 
 /** Flinch decay shape: fast snap, smooth settle. u = elapsed fraction 0..1. */
 export function flinchCurve(remaining: number, duration: number): number {
@@ -1800,6 +1971,10 @@ export class CombatRenderer {
   /** Secondary spring motion state, reset on spawn, wave/phase changes and style/weapon swaps. */
   private heroSprings: SecondaryMotionState = createSecondaryMotionState();
   private enemySprings = new Map<number, SecondaryMotionState>();
+  /** Post-FK extremity ring buffers for velocity-driven smear crescents. */
+  private readonly heroSmear = new MotionSmearTracker();
+  private enemySmears = new Map<number, MotionSmearTracker>();
+  private readonly tipScratch: TipPoint = { x: 0, y: 0 };
   private springWave = -1;
   private springPhase: GamePhase | null = null;
   private springStyleId: StyleId | null = null;
@@ -1892,6 +2067,8 @@ export class CombatRenderer {
     if (waveChanged || phaseChanged) {
       this.heroSprings = createSecondaryMotionState();
       this.enemySprings.clear();
+      this.heroSmear.clear();
+      this.enemySmears.clear();
       this.heroIdlePhase = Math.random() * Math.PI * 2;
       this.heroPoseTime = 0;
       this.enemyPoseTimes.clear();
@@ -1900,6 +2077,7 @@ export class CombatRenderer {
       this.lastViewTime = view.time;
     } else if (view.styleId !== this.springStyleId || view.weaponId !== this.springWeaponId) {
       this.heroSprings = createSecondaryMotionState();
+      this.heroSmear.clear();
       this.heroIdlePhase = Math.random() * Math.PI * 2;
       this.heroPoseTime = 0;
       this.stanceFrom = null;
@@ -1914,13 +2092,17 @@ export class CombatRenderer {
     if (view.enemies.length === 0) {
       this.enemySprings.clear();
       this.enemyPoseTimes.clear();
-    } else if (this.enemySprings.size > 0 || this.enemyPoseTimes.size > 0) {
+      this.enemySmears.clear();
+    } else if (this.enemySprings.size > 0 || this.enemyPoseTimes.size > 0 || this.enemySmears.size > 0) {
       const live = new Set(view.enemies.map((enemy) => enemy.uid));
       for (const uid of this.enemySprings.keys()) {
         if (!live.has(uid)) this.enemySprings.delete(uid);
       }
       for (const uid of this.enemyPoseTimes.keys()) {
         if (!live.has(uid)) this.enemyPoseTimes.delete(uid);
+      }
+      for (const uid of this.enemySmears.keys()) {
+        if (!live.has(uid)) this.enemySmears.delete(uid);
       }
     }
   }
@@ -2296,9 +2478,41 @@ export class CombatRenderer {
       pose = applyHitJitter(pose, view.time, 0.7, hero.hitJitter, hero.hitJitterDuration);
     }
     const rig = computeRig(pose);
+    const hipScreenY = groundY - rig.anchorY * rigScale;
+
+    // Render-only elastic squash/stretch around the planted-foot midpoint.
+    const squashDuration = hero.attack ? activeStrike?.duration ?? 0 : tapProgress !== null ? hero.tapDuration : 0;
+    const squash = strikeSquash(strikeProgress, swayWindow, squashDuration, frozen);
+
+    // Post-FK extremity ring buffer for velocity smear crescents.
+    if (activeStrike && strikeProgress !== null) {
+      const hasTip = heroWeaponTip(rig, weapon, secondary.weaponTilt, this.tipScratch);
+      this.heroSmear.update(poseTime, rig, this.tipScratch.x, this.tipScratch.y, hasTip);
+    } else {
+      this.heroSmear.clear();
+    }
 
     // Dojo Chi Aura behind the hero (escalates with Dan rank).
     this.drawChiAura(view, heroX, groundY, rigScale, rig);
+
+    // Velocity smear crescents sit immediately behind the figure strokes.
+    const heroSmearWindow =
+      activeStrike && strikeProgress !== null
+        ? smearWindowIntensity(
+            strikeProgress,
+            swayWindow ?? activeStrike,
+            hero.attack ? activeStrike.duration : hero.tapDuration,
+          )
+        : 0;
+    if (heroSmearWindow > 0.001) {
+      const smearColor = smearTint(style.trailColor, activeStrike?.trailColor, weapon, view.beltColor);
+      const smearCtx = this.ctx;
+      smearCtx.save();
+      smearCtx.translate(heroX, hipScreenY);
+      smearCtx.scale(rigScale, rigScale);
+      drawMotionSmears(smearCtx, this.heroSmear, smearColor, heroSmearWindow);
+      smearCtx.restore();
+    }
 
     this.drawFigure(rig, {
       x: heroX,
@@ -2310,6 +2524,8 @@ export class CombatRenderer {
       weaponTilt: secondary.weaponTilt,
       weaponAnim: { time: poseTime, progress: strikeProgress, strike: activeStrike, trailColor: activeStrike?.trailColor || style.trailColor },
       time: poseTime,
+      squashX: squash.x,
+      squashY: squash.y,
     });
 
     // Motion trails during the IMPACT phase: the strike's own colour/kind, plus a
@@ -2324,7 +2540,6 @@ export class CombatRenderer {
       const secondary = style.hybridTrails.find((t) => t.kind !== primary.kind);
       return secondary ? [primary, secondary] : [primary];
     };
-    const hipScreenY = groundY - rig.anchorY * rigScale;
     const ctx = this.ctx;
 
     // Exotic style accents: Dambe rope-wrapped rear fist, Savate glowing boot tips.
@@ -2987,6 +3202,44 @@ export class CombatRenderer {
     const far = mixHex(shade(baseFar, 0.8), '#ffffff', flash * 0.75);
     const head = mixHex(baseHead, '#ffffff', flash * 0.85);
     const screenX = heroX + (enemy.distance - lunge) * laneScale + (enemy.dying ? 0 : enemy.knockbackOffset * laneScale);
+    const enemyHipScreenY = groundY - rig.anchorY * enemyRigScale;
+
+    // Render-only elastic squash/stretch; corpses and downed poses stay untouched.
+    const enemySquash = enemy.dying
+      ? { x: 1, y: 1 }
+      : strikeSquash(strikeProgress, activeStrike, activeStrike?.duration ?? 0, frozen);
+
+    // Post-FK extremity ring buffer for velocity smear crescents.
+    let smearTracker = this.enemySmears.get(enemy.uid);
+    if (attack && !enemy.dying) {
+      if (!smearTracker) {
+        smearTracker = new MotionSmearTracker();
+        this.enemySmears.set(enemy.uid, smearTracker);
+      }
+      const hasTip = enemyWeaponTip(rig, archetype.weapon, enemy.boss, weaponTilt, this.tipScratch);
+      smearTracker.update(poseTime, rig, this.tipScratch.x, this.tipScratch.y, hasTip);
+    } else if (smearTracker) {
+      smearTracker.clear();
+    }
+
+    // Velocity smear crescents sit immediately behind the enemy figure strokes.
+    const enemySmearWindow = attack
+      ? smearWindowIntensity(attack.progress, attack.strike, attack.strike.duration)
+      : 0;
+    if (attack && smearTracker && enemySmearWindow > 0.001) {
+      const smearColor = smearTint(
+        attack.strike.trailColor || accent,
+        undefined,
+        null,
+        bossArch ? bossArch.accent : undefined,
+      );
+      const smearCtx = this.ctx;
+      smearCtx.save();
+      smearCtx.translate(screenX, enemyHipScreenY);
+      smearCtx.scale(-enemyRigScale, enemyRigScale);
+      drawMotionSmears(smearCtx, smearTracker, smearColor, enemySmearWindow);
+      smearCtx.restore();
+    }
 
     this.drawFigure(rig, {
       x: screenX,
@@ -3003,6 +3256,8 @@ export class CombatRenderer {
       rotate: enemy.dying ? enemy.rot : 0,
       offsetY: enemy.y,
       groundShadow: !enemy.dying,
+      squashX: enemySquash.x,
+      squashY: enemySquash.y,
     });
 
     // Coloured motion trail during the enemy strike's IMPACT phase.
@@ -3111,6 +3366,16 @@ export class CombatRenderer {
     }
 
     ctx.save();
+    // Render-only elastic squash/stretch pivoted at the ground contact point.
+    const squashX = opts.squashX ?? 1;
+    const squashY = opts.squashY ?? 1;
+    if (squashX !== 1 || squashY !== 1) {
+      const pivotX = x + facing * plantedContactX(rig) * scale;
+      const pivotY = groundY + (opts.offsetY ?? 0) * scale;
+      ctx.translate(pivotX, pivotY);
+      ctx.scale(squashX, squashY);
+      ctx.translate(-pivotX, -pivotY);
+    }
     ctx.translate(x, hipScreenY);
     if (opts.rotate) ctx.rotate(opts.rotate * DEG);
     ctx.scale(facing * scale, scale);
