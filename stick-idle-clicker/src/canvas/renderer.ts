@@ -994,6 +994,24 @@ function drawEnemyWeapon(
   }
 }
 
+/** Forward body lunge in world px: coil back in windup, drive forward in impact, settle in recovery. */
+function enemyAttackLunge(strike: StrikeDef, progress: number): number {
+  const coil = strike.heavy ? 7 : 4;
+  const drive = strike.heavy ? 20 : 13;
+  if (progress < strike.windupEnd) {
+    const u = clamp01(progress / Math.max(0.0001, strike.windupEnd));
+    return -coil * Math.sin(u * Math.PI * 0.5);
+  }
+  if (progress <= strike.impactEnd) {
+    const u = clamp01((progress - strike.windupEnd) / Math.max(0.0001, strike.impactEnd - strike.windupEnd));
+    const out = 1 - (1 - u) * (1 - u);
+    return -coil + (drive + coil) * out;
+  }
+  const u = clamp01((progress - strike.impactEnd) / Math.max(0.0001, 1 - strike.impactEnd));
+  const settle = u * u * (3 - 2 * u);
+  return drive * (1 - settle);
+}
+
 /** Stage Boss gear drawn in the figure's local rig space (facing +X). */
 function drawBossGear(
   ctx: CanvasRenderingContext2D,
@@ -2526,6 +2544,7 @@ export class CombatRenderer {
     const knockedPose = bossArch ? bossArch.knocked : archetype.knocked;
     // During the telegraph the boss freezes in its exaggerated windup pose.
     const telegraphing = Boolean(bossArch && view.boss?.telegraph && view.enemy?.uid === enemy.uid);
+    const attack = !bossArch && !enemy.dying && enemy.stunned <= 0 ? enemy.attack : null;
     let pose: JointPose;
     if (enemy.dying) {
       pose = knockedPose;
@@ -2533,8 +2552,8 @@ export class CombatRenderer {
       pose = sampleStrikePose(idlePose, bossArch.heavy, bossArch.heavy.windupEnd);
     } else if (enemy.stunned > 0) {
       pose = { ...idlePose, torsoLean: idlePose.torsoLean - 12, head: idlePose.head - 14 };
-    } else if (!bossArch && enemy.attack) {
-      pose = sampleStrikePose(idlePose, enemy.attack.strike, enemy.attack.progress);
+    } else if (attack) {
+      pose = sampleStrikePose(idlePose, attack.strike, attack.progress);
     } else if (view.phase === 'RUNNING' || enemy.charging) {
       pose = runPose(enemy.walkCycle + view.time * 8);
     } else {
@@ -2552,7 +2571,8 @@ export class CombatRenderer {
     const near = mixHex(baseNear, '#ffffff', flash * 0.85);
     const far = mixHex(shade(baseFar, 0.8), '#ffffff', flash * 0.75);
     const head = mixHex(baseHead, '#ffffff', flash * 0.85);
-    const screenX = heroX + enemy.distance * laneScale;
+    const lunge = attack ? enemyAttackLunge(attack.strike, attack.progress) : 0;
+    const screenX = heroX + (enemy.distance - lunge) * laneScale;
     const enemyRigScale = rigScale * enemy.scale;
 
     this.drawFigure(rig, {
@@ -2570,6 +2590,25 @@ export class CombatRenderer {
       offsetY: enemy.y,
       groundShadow: !enemy.dying,
     });
+
+    // Coloured motion trail during the enemy strike's IMPACT phase.
+    if (attack && attack.progress >= attack.strike.windupEnd && attack.progress <= attack.strike.impactEnd) {
+      const ctx = this.ctx;
+      const hipScreenY = groundY - rig.anchorY * enemyRigScale;
+      ctx.save();
+      ctx.translate(screenX, hipScreenY);
+      ctx.scale(-enemyRigScale, enemyRigScale);
+      drawStrikeTrail(
+        ctx,
+        rig,
+        { color: attack.strike.trailColor, kind: attack.strike.trailKind },
+        attack.strike,
+        attack.progress,
+        pose.spin,
+        0.9,
+      );
+      ctx.restore();
+    }
 
     // Crimson Grandmaster: glowing red Chi Reflection Aura ring.
     if (!enemy.dying && bossArch?.chiAura && view.boss?.auraActive) {

@@ -851,8 +851,17 @@ export class GameEngine {
     this.counterBurstLeft = 0;
     const primary = this.enemies[0];
     if (!primary) return;
-    primary.attack = null;
-    primary.attackCooldown = 0.9 + Math.random() * 0.5;
+    for (let i = 0; i < this.enemies.length; i += 1) {
+      const enemy = this.enemies[i];
+      if (enemy.boss) continue;
+      if (i === 0) {
+        enemy.attack = null;
+        enemy.attackCooldown = 0.9 + Math.random() * 0.5;
+      } else if (enemy.attack === null && enemy.attackCooldown <= 0) {
+        // Queued pack members get staggered first attacks so they join the fight.
+        enemy.attackCooldown = 1.0 + i * 0.35 + Math.random() * 0.6;
+      }
+    }
     if (primary.uid !== this.comboUid) {
       this.comboUid = primary.uid;
       this.boxingCombo = 0;
@@ -1025,16 +1034,26 @@ export class GameEngine {
       return;
     }
 
-    // Primary enemy attack patterns (multi-step combos selected from player combat data).
-    if (attacker.stunTimer > 0) return;
-    if (!attacker.attack) {
-      attacker.attackCooldown -= dt;
-      if (attacker.attackCooldown <= 0) {
-        const pattern = this.chooseEnemyPattern(attacker);
-        attacker.attack = {
+    // Every living enemy in the pack runs its own attack pattern on its own
+    // cooldown, so queued pack members attack too instead of only the lead one.
+    for (const enemy of [...this.enemies]) {
+      if (this.phase !== 'COMBAT') break;
+      if (enemy.boss || enemy.dying || !this.enemies.includes(enemy)) continue;
+      this.updateEnemyAttack(dt, enemy);
+    }
+  }
+
+  /** Advance one non-boss enemy's attack: cooldown, windup, hit, combo gap and recovery. */
+  private updateEnemyAttack(dt: number, enemy: EnemyState): void {
+    if (enemy.stunTimer > 0) return;
+    if (!enemy.attack) {
+      enemy.attackCooldown -= dt;
+      if (enemy.attackCooldown <= 0) {
+        const pattern = this.chooseEnemyPattern(enemy);
+        enemy.attack = {
           pattern,
           stepIndex: 0,
-          strike: enemyStrike(attacker.archetype, pattern.steps[0].strike),
+          strike: enemyStrike(enemy.archetype, pattern.steps[0].strike),
           elapsed: 0,
           progress: 0,
           hit: false,
@@ -1043,12 +1062,12 @@ export class GameEngine {
       }
       return;
     }
-    const a = attacker.attack;
+    const a = enemy.attack;
     if (a.gap > 0) {
       // Between combo steps: hold the recovery pose, then start the next strike.
       a.gap = Math.max(0, a.gap - dt);
       if (a.gap <= 0) {
-        a.strike = enemyStrike(attacker.archetype, a.pattern.steps[a.stepIndex].strike);
+        a.strike = enemyStrike(enemy.archetype, a.pattern.steps[a.stepIndex].strike);
         a.elapsed = 0;
         a.progress = 0;
         a.hit = false;
@@ -1059,9 +1078,9 @@ export class GameEngine {
     a.progress = Math.min(1, a.elapsed / Math.max(0.05, a.strike.duration));
     if (!a.hit && a.progress >= a.strike.hitAt) {
       a.hit = true;
-      this.enemyStrikeLands(attacker, a.strike);
+      this.enemyStrikeLands(enemy, a.strike);
       // A knockout clears the lane and returns to RUNNING; stop this attack loop.
-      if (this.phase !== 'COMBAT' || attacker.dying) return;
+      if (this.phase !== 'COMBAT' || enemy.dying) return;
     }
     if (a.progress >= 1) {
       const nextIndex = a.stepIndex + 1;
@@ -1073,18 +1092,18 @@ export class GameEngine {
           a.progress = 1;
         } else {
           a.gap = 0;
-          a.strike = enemyStrike(attacker.archetype, a.pattern.steps[nextIndex].strike);
+          a.strike = enemyStrike(enemy.archetype, a.pattern.steps[nextIndex].strike);
           a.elapsed = 0;
           a.progress = 0;
           a.hit = false;
         }
       } else {
         // Panantukan weaken slows enemy attacks: interval grows with each stack.
-        attacker.attack = null;
-        attacker.attackCooldown =
-          attacker.archetype.attackInterval *
+        enemy.attack = null;
+        enemy.attackCooldown =
+          enemy.archetype.attackInterval *
           (a.pattern.cooldownMult ?? 1) *
-          (1 + attacker.weakenStackValue * attacker.weakenStacks) *
+          (1 + enemy.weakenStackValue * enemy.weakenStacks) *
           (0.85 + Math.random() * 0.35);
       }
     }
@@ -2312,6 +2331,7 @@ export class GameEngine {
       if (!bossLocked) {
         enemy.stunTimer = opts.stunSeconds ?? HOOK_STUN;
         enemy.attack = null;
+        enemy.attackCooldown = Math.max(enemy.attackCooldown, 0.75);
         this.spawnFloat(enemy.distance, -88, 'STUN', 'info');
       }
     }

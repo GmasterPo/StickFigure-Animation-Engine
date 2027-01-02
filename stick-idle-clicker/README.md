@@ -71,8 +71,9 @@ src/
    keeps the style's keyframe strikes). Signature body attacks keep their body
    pose while the weapon keyframes drive the arms, with a coloured motion trail
    during IMPACT;
-   the lead enemy runs multi-step attack patterns selected from the hero's combat data;
-   landed hits reduce the hero HP bar and can be evaded or parried.
+   every enemy runs its own multi-step attack pattern (selected from the hero's combat data)
+   with a windup, forward lunge, impact trail and recovery; landed hits reduce the hero HP bar
+   and can be evaded or parried.
 3. `DYING`: when the lead enemy reaches 0 HP it is launched off the right edge
    with knockback physics while the rest of the squad keeps approaching. When the
    corpse leaves, the next enemy steps up (retriggering "engage" effects); when no
