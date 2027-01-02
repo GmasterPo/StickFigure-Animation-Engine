@@ -1,10 +1,11 @@
-import { useState, type CSSProperties } from 'react';
+import { useId, useState, type CSSProperties } from 'react';
 import { BOSS_BY_ID, bossIdForWave } from '../data/bosses';
 import { CHALLENGE_MASTER_BY_ID, CHALLENGE_MASTERS } from '../data/challengeMasters';
 import { STYLE_BY_ID } from '../data/styles';
 import { WEAPON_BY_ID } from '../data/weapons';
 import { formatDecimal, formatMultiplier } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
+import { MartialEmblem } from './MartialEmblem';
 import { QuestsModal } from './QuestsModal';
 
 /** Compact number for the Strength gate (large values shorten with K/M). */
@@ -12,6 +13,104 @@ function formatStrength(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
   if (value >= 10_000) return `${(value / 1_000).toFixed(1)}K`;
   return String(Math.floor(value));
+}
+
+const MASTER_ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII', 'XIII', 'XIV', 'XV'];
+const MASTER_HAN = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十', '十一', '十二', '十三', '十四', '十五'];
+
+function formatPercentBonus(mult: number): string {
+  return `+${Math.round((mult - 1) * 100)}%`;
+}
+
+/** Inline SVG relic trophy: antique gold + jade for earned, etched ink silhouette for locked. */
+function TrophyRelic({ masterId, earned, className }: { masterId: number; earned: boolean; className?: string }) {
+  const uid = useId().replace(/:/g, '');
+  const goldId = `trophy-gold-${uid}`;
+  const jadeId = `trophy-jade-${uid}`;
+  const cls = ['trophy-relic', earned ? 'trophy-relic-earned' : 'trophy-relic-locked', className].filter(Boolean).join(' ');
+
+  if (!earned) {
+    return (
+      <svg className={cls} viewBox="0 0 48 48" aria-hidden="true" focusable="false" data-trophy-id={masterId}>
+        <g
+          fill="#0b0907"
+          stroke="#7a6448"
+          strokeWidth="1.3"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+          strokeDasharray="2.2 1.6"
+        >
+          <path d="M13.5 11.5c-5.4-.3-7.4 4.2-5.8 7.2 1.2 2.3 3.2 3.7 5.9 4.4" />
+          <path d="M34.5 11.5c5.4-.3 7.4 4.2 5.8 7.2-1.2 2.3-3.2 3.7-5.9 4.4" />
+          <path d="M12.5 8.5h23v8.2c0 8.4-4.6 13.3-11.5 13.3S12.5 25.1 12.5 16.7V8.5Z" />
+          <path d="M24 30.1v5.1" />
+          <path d="M15.5 38h17l2.8 5H12.7l2.8-5Z" />
+          <rect x="11.5" y="42.4" width="25" height="2.6" rx="1.1" />
+        </g>
+        <path
+          d="M24 14.7l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6-2.6-2.5 3.6-.5L24 14.7Z"
+          fill="#0b0907"
+          stroke="#7a6448"
+          strokeWidth="1"
+          strokeDasharray="1.8 1.2"
+        />
+      </svg>
+    );
+  }
+
+  return (
+    <svg className={cls} viewBox="0 0 48 48" aria-hidden="true" focusable="false" data-trophy-id={masterId}>
+      <defs>
+        <linearGradient id={goldId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#6b4417" />
+          <stop offset="0.28" stopColor="#E2B04A" />
+          <stop offset="0.46" stopColor="#fff1c2" />
+          <stop offset="0.64" stopColor="#c28d33" />
+          <stop offset="0.84" stopColor="#8a5a1f" />
+          <stop offset="1" stopColor="#d4a95c" />
+        </linearGradient>
+        <linearGradient id={jadeId} x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#1d5c45" />
+          <stop offset="0.4" stopColor="#46A87D" />
+          <stop offset="0.62" stopColor="#b9ecd7" />
+          <stop offset="1" stopColor="#2a7a5c" />
+        </linearGradient>
+      </defs>
+      <g strokeLinejoin="round" strokeLinecap="round">
+        <path
+          d="M13.5 11.5c-5.4-.3-7.4 4.2-5.8 7.2 1.2 2.3 3.2 3.7 5.9 4.4"
+          fill="none"
+          stroke={`url(#${goldId})`}
+          strokeWidth="2.4"
+        />
+        <path
+          d="M34.5 11.5c5.4-.3 7.4 4.2 5.8 7.2-1.2 2.3-3.2 3.7-5.9 4.4"
+          fill="none"
+          stroke={`url(#${goldId})`}
+          strokeWidth="2.4"
+        />
+        <path
+          d="M12.5 8.5h23v8.2c0 8.4-4.6 13.3-11.5 13.3S12.5 25.1 12.5 16.7V8.5Z"
+          fill={`url(#${goldId})`}
+          stroke="#5c3c14"
+          strokeWidth="1.5"
+        />
+        <path d="M12.5 8.5h23" stroke="#fff0c2" strokeWidth="1.8" />
+        <path d="M13.6 14.8h20.8" stroke="#5c3c14" strokeWidth="1.2" opacity="0.8" />
+        <path
+          d="M24 14.7l1.6 3.3 3.6.5-2.6 2.5.6 3.6-3.2-1.7-3.2 1.7.6-3.6-2.6-2.5 3.6-.5L24 14.7Z"
+          fill={`url(#${jadeId})`}
+          stroke="#123b2d"
+          strokeWidth="0.8"
+        />
+        <path d="M24 30.1v5.1" stroke={`url(#${goldId})`} strokeWidth="3.2" />
+        <ellipse cx="24" cy="35.4" rx="4.2" ry="1.5" fill={`url(#${jadeId})`} stroke="#143d2e" strokeWidth="1" />
+        <path d="M15.5 38h17l2.8 5H12.7l2.8-5Z" fill={`url(#${jadeId})`} stroke="#123b2d" strokeWidth="1.3" />
+        <path d="M13.5 40.2h21" stroke="#c6f2de" strokeWidth="1" opacity="0.8" />
+        <rect x="11.5" y="42.4" width="25" height="2.6" rx="1.1" fill={`url(#${goldId})`} stroke="#5c3c14" strokeWidth="0.9" />
+      </g>
+    </svg>
+  );
 }
 
 /**
@@ -22,6 +121,7 @@ function formatStrength(value: number): string {
 export function ChallengeMasterTab() {
   const game = useGameState();
   const [questsOpen, setQuestsOpen] = useState(false);
+  const [selectedTrophyId, setSelectedTrophyId] = useState<number | null>(null);
   const farm = game.getBossFarm();
   const bossActive = game.isBossActive();
   const zone = game.getZone();
@@ -34,6 +134,9 @@ export function ChallengeMasterTab() {
   const bestWave = game.getHighestWave();
   const earnedTrophies = CHALLENGE_MASTERS.filter((master) => game.isTrophyUnlocked(master.trophyId)).length;
   const duelBusy = activeDuel !== null || bossActive || farm !== null;
+  const selectedMaster = selectedTrophyId !== null ? CHALLENGE_MASTER_BY_ID[selectedTrophyId] : null;
+  const selectedWeapon = selectedMaster ? WEAPON_BY_ID[selectedMaster.rewardWeaponId] : null;
+  const selectedStyle = selectedMaster ? STYLE_BY_ID[selectedMaster.styleId] : null;
 
   return (
     <div className="tab-content challenge-master" data-testid="challenge-master">
@@ -70,7 +173,10 @@ export function ChallengeMasterTab() {
                     </span>
                   </div>
                   <div className="master-reward-line">
-                    <strong>🏆 {master ? master.trophyName : summary.trophyId}</strong>
+                    <strong className="master-reward-trophy-name">
+                      {master && <TrophyRelic masterId={master.id} earned className="master-reward-mini-relic" />}
+                      {master ? master.trophyName : summary.trophyId}
+                    </strong>
                     <span>Trophy added to the shelf.</span>
                   </div>
                 </div>
@@ -120,21 +226,31 @@ export function ChallengeMasterTab() {
       <section className="challenge-card trophy-shelf" data-testid="trophy-shelf">
         <div className="challenge-card-head">
           <span className="challenge-card-kicker">TROPHY SHELF</span>
-          <span className="challenge-card-tag">{earnedTrophies} / {CHALLENGE_MASTERS.length} earned</span>
+          <span className="challenge-card-tag">{earnedTrophies} / {CHALLENGE_MASTERS.length} relics earned</span>
         </div>
+        <p className="trophy-shelf-hint">Defeated Masters leave relics on the lacquered rack. Tap a claimed relic to inspect its bonus.</p>
         <div className="trophy-grid">
           {CHALLENGE_MASTERS.map((master) => {
             const earned = game.isTrophyUnlocked(master.trophyId);
+            const roman = MASTER_ROMAN[master.id - 1] ?? String(master.id);
             return (
-              <div
+              <button
                 key={master.trophyId}
+                type="button"
                 className={`trophy-slot ${earned ? 'earned' : 'silhouette'}`}
                 data-testid={`trophy-slot-${master.id}`}
-                title={earned ? master.trophyName : `${master.title} Trophy — locked`}
+                data-earned={earned ? 'true' : 'false'}
+                disabled={!earned}
+                aria-label={earned ? `${master.trophyName} — inspect relic` : `${master.title} trophy — locked`}
+                title={earned ? `${master.trophyName} — tap to inspect` : `${master.title} Trophy — locked`}
+                onClick={() => earned && setSelectedTrophyId(master.id)}
               >
-                <span className="trophy-icon" aria-hidden="true">🏆</span>
-                <span className="trophy-label">{String(master.id).padStart(2, '0')}</span>
-              </div>
+                <TrophyRelic masterId={master.id} earned={earned} />
+                <span className="trophy-plaque">
+                  <strong>{roman}</strong>
+                  <em>{earned ? 'Trophy' : 'Locked'}</em>
+                </span>
+              </button>
             );
           })}
         </div>
@@ -158,44 +274,66 @@ export function ChallengeMasterTab() {
             const waveMet = bestWave >= master.requiredWave;
             const strengthMet = strength >= master.requiredStrength;
             const isActive = activeDuel?.masterId === master.id;
+            const state = defeated ? 'defeated' : unlocked ? 'ready' : 'locked';
+            const roman = MASTER_ROMAN[master.id - 1] ?? String(master.id);
+            const han = MASTER_HAN[master.id - 1] ?? '';
             return (
               <article
                 key={master.id}
                 className={`master-card ${defeated ? 'defeated' : ''} ${unlocked ? 'unlocked' : 'locked'} ${isActive ? 'active' : ''}`}
                 style={{ '--master-tint': master.visualPreset.tint, '--master-accent': master.visualPreset.accent } as CSSProperties}
                 data-testid={`master-card-${master.id}`}
+                data-state={state}
               >
                 <div className="master-card-head">
                   <div className="master-card-title">
-                    <span className="master-name">{master.name}</span>
-                    <span className="master-title">{master.title}</span>
-                    <span className="master-style">{style.name}</span>
+                    <span className="master-rank-seal" aria-hidden="true">
+                      <strong>{roman}</strong>
+                      <em>{han}</em>
+                    </span>
+                    <div className="master-card-heading">
+                      <span className="master-title">{master.title}</span>
+                      <span className="master-name">{master.name}</span>
+                      <span className="master-style">{style.name}</span>
+                    </div>
                   </div>
                   <div className="master-card-tags">
                     <span className="master-difficulty" title={`Difficulty ${master.difficulty}/5`}>
                       {'★'.repeat(master.difficulty)}
                       {'☆'.repeat(5 - master.difficulty)}
                     </span>
-                    {defeated && <span className="master-pill defeated">DEFEATED</span>}
-                    {!defeated && unlocked && <span className="master-pill ready">READY</span>}
-                    {!unlocked && <span className="master-pill locked">LOCKED</span>}
+                    {defeated ? (
+                      <span
+                        className="master-wax-seal"
+                        role="img"
+                        aria-label="Defeated"
+                        title="Defeated"
+                        data-testid={`master-stamp-${master.id}`}
+                      >
+                        <span>勝</span>
+                      </span>
+                    ) : unlocked ? (
+                      <span className="master-pill ready">READY</span>
+                    ) : (
+                      <span className="master-pill locked">LOCKED</span>
+                    )}
                   </div>
                 </div>
 
                 <div className="master-gates">
                   <span
-                    className={`master-gate ${waveMet ? 'met' : ''}`}
+                    className={`master-gate ${waveMet ? 'met' : 'unmet'}`}
                     data-testid={`master-gate-wave-${master.id}`}
                   >
-                    Wave {Math.min(bestWave, master.requiredWave)} / {master.requiredWave}
-                    {waveMet ? ' ✓' : ''}
+                    Wave {Math.min(bestWave, master.requiredWave)}/{master.requiredWave}
+                    {waveMet && <b className="master-gate-check" aria-hidden="true">✓</b>}
                   </span>
                   <span
-                    className={`master-gate ${strengthMet ? 'met' : ''}`}
+                    className={`master-gate ${strengthMet ? 'met' : 'unmet'}`}
                     data-testid={`master-gate-strength-${master.id}`}
                   >
-                    Strength {formatStrength(strength)} / {formatStrength(master.requiredStrength)}
-                    {strengthMet ? ' ✓' : ''}
+                    STR {formatStrength(Math.min(strength, master.requiredStrength))}/{formatStrength(master.requiredStrength)}
+                    {strengthMet && <b className="master-gate-check" aria-hidden="true">✓</b>}
                   </span>
                 </div>
 
@@ -207,12 +345,24 @@ export function ChallengeMasterTab() {
                   <div><dt>Poise</dt><dd>{master.stunPoise.toFixed(1)}s</dd></div>
                 </dl>
 
-                <div className="master-reward-preview">
-                  <span className="master-reward-weapon">
-                    {weapon.name}: ATK {formatMultiplier(weapon.damageMult)} · DPS {formatMultiplier(weapon.speedMult)} ·
-                    Crit +{Math.round(weapon.critBonus * 100)}% · Counter ×{(weapon.counterMult ?? 1).toFixed(2)}
+                <div className={`master-reward-preview ${defeated ? 'claimed' : ''}`}>
+                  <span className="master-reward-emblem" aria-hidden="true">
+                    <MartialEmblem kind="weapon" weaponKind={weapon.icon} size={26} />
                   </span>
-                  <span className="master-reward-trophy">🏆 {master.trophyName}</span>
+                  <div className="master-reward-body">
+                    <div className="master-reward-top">
+                      <strong className="master-reward-name">{weapon.name}</strong>
+                      <span className="master-reward-state">{defeated ? 'CLAIMED' : 'WEAPON REWARD'}</span>
+                    </div>
+                    <div className="master-reward-stats">
+                      <span>ATK <b>{formatPercentBonus(weapon.damageMult)}</b></span>
+                      <span>DPS <b>{formatPercentBonus(weapon.speedMult)}</b></span>
+                      <span>Crit <b>+{Math.round(weapon.critBonus * 100)}%</b></span>
+                      <span>Counter <b>×{(weapon.counterMult ?? 1).toFixed(2)}</b></span>
+                      <span>Reach <b>+{weapon.reachBonus}</b></span>
+                    </div>
+                    <span className="master-reward-trophy">Relic · {master.trophyName}</span>
+                  </div>
                 </div>
 
                 <button
@@ -223,12 +373,12 @@ export function ChallengeMasterTab() {
                   data-testid={`master-challenge-${master.id}`}
                 >
                   {isActive
-                    ? 'Duel in progress'
+                    ? 'DUEL IN PROGRESS'
                     : defeated
-                      ? `Replay ${master.name}`
+                      ? `REPLAY · ${master.name}`
                       : unlocked
-                        ? `Challenge ${master.name}`
-                        : `Locked · Wave ${master.requiredWave} + Strength ${formatStrength(master.requiredStrength)}`}
+                        ? `CHALLENGE · ${master.name}`
+                        : `LOCKED · WAVE ${master.requiredWave} + STR ${formatStrength(master.requiredStrength)}`}
                 </button>
               </article>
             );
@@ -316,6 +466,67 @@ export function ChallengeMasterTab() {
           🏆 Open Quests{unclaimed > 0 ? ` (${unclaimed})` : ''}
         </button>
       </section>
+
+      {selectedTrophyId !== null && selectedMaster && selectedWeapon && selectedStyle && (
+        <div
+          className="modal-backdrop modal-fixed trophy-modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="trophy-modal-title"
+          data-testid="trophy-modal-backdrop"
+          onClick={() => setSelectedTrophyId(null)}
+        >
+          <div className="modal trophy-modal" data-testid="trophy-modal" onClick={(event) => event.stopPropagation()}>
+            <div className="trophy-modal-head">
+              <span className="trophy-modal-relic" aria-hidden="true">
+                <TrophyRelic masterId={selectedMaster.id} earned />
+              </span>
+              <div className="trophy-modal-heading">
+                <div className="modal-kicker">TROPHY RELIC · RANK {MASTER_ROMAN[selectedMaster.id - 1]}</div>
+                <h2 id="trophy-modal-title">{selectedMaster.title}</h2>
+                <p className="trophy-modal-sub">{selectedMaster.trophyName} · {selectedStyle.name}</p>
+              </div>
+              <button
+                type="button"
+                className="quests-close trophy-modal-close"
+                onClick={() => setSelectedTrophyId(null)}
+                aria-label="Close trophy details"
+                data-testid="trophy-modal-close"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="trophy-modal-rows">
+              <div className="trophy-modal-row">
+                <span className="trophy-modal-label">Defeated Master</span>
+                <span className="trophy-modal-value">
+                  <MartialEmblem kind="style" styleId={selectedMaster.styleId} size={18} />
+                  {selectedMaster.name} · {selectedMaster.title}
+                </span>
+              </div>
+              <div className="trophy-modal-row">
+                <span className="trophy-modal-label">Signature Weapon</span>
+                <span className="trophy-modal-value">
+                  <MartialEmblem kind="weapon" weaponKind={selectedWeapon.icon} size={20} />
+                  {selectedWeapon.name}
+                </span>
+                <span className="trophy-modal-note">{selectedWeapon.tagline}</span>
+              </div>
+              <div className="trophy-modal-row trophy-modal-bonus">
+                <span className="trophy-modal-label">Permanent Stat Bonus</span>
+                <div className="trophy-modal-stats">
+                  <span><b>ATK</b> {formatPercentBonus(selectedWeapon.damageMult)}</span>
+                  <span><b>DPS</b> {formatPercentBonus(selectedWeapon.speedMult)}</span>
+                  <span><b>Crit</b> +{Math.round(selectedWeapon.critBonus * 100)}%</span>
+                  <span><b>Counter</b> ×{(selectedWeapon.counterMult ?? 1).toFixed(2)}</span>
+                  <span><b>Reach</b> +{selectedWeapon.reachBonus}</span>
+                </div>
+                <span className="trophy-modal-note">Permanent reward: this weapon and its stat bonus stay unlocked.</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {questsOpen && <QuestsModal onClose={() => setQuestsOpen(false)} />}
     </div>
