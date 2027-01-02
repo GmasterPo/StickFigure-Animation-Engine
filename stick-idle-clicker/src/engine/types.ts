@@ -274,7 +274,18 @@ export interface MasterDuelSummary {
 
 /** Transient gameplay events emitted by the engine for audio feedback and UI toasts. */
 export type GameEvent =
-  | { type: 'hit'; weapon: WeaponId; style: StyleId; crit: boolean }
+  | { type: 'whoosh'; speed: number; heavy: boolean }
+  | {
+      type: 'hit';
+      weapon: WeaponId;
+      style: StyleId;
+      crit: boolean;
+      heavy?: boolean;
+      master?: boolean;
+      kick?: boolean;
+    }
+  | { type: 'enemyHit'; heavy: boolean; kick: boolean; master?: boolean }
+  | { type: 'victory'; kind: 'wave' | 'master' }
   | { type: 'shieldBlock' }
   | { type: 'armorBreak' }
   | { type: 'parry' }

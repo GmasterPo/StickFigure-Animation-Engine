@@ -198,6 +198,18 @@ const METEOR_ORBIT_EXTRA = 80;
 /** Karambit + Panantukan: extra weaken stacks per hit and max-stack Bleed fraction. */
 const KARAMBIT_EXTRA_STACKS = 2;
 const KARAMBIT_BLEED = 0.4;
+/** Styles whose strikes use the sharper 900Hz kick resonance in the SFX engine. */
+const KICK_STYLE_IDS = new Set<StyleId>([
+  'taekwondo',
+  'kickboxing',
+  'savate',
+  'ditangquan',
+  'kalaripayattu',
+  'karate',
+  'muaythai',
+  'lethwei',
+  'jeetkunedo',
+]);
 
 export interface MasteryInfo {
   styleId: StyleId;
@@ -218,6 +230,8 @@ interface EnemyAttackState {
   elapsed: number;
   progress: number;
   hit: boolean;
+  /** Whether the windup -> impact whoosh has already fired for this step. */
+  whoosh: boolean;
   /** Delay before the next pattern step starts (seconds). */
   gap: number;
 }
@@ -285,7 +299,15 @@ interface EnemyState extends FlinchKnockbackState {
 }
 
 interface HeroState extends FlinchKnockbackState {
-  attack: { strike: StrikeDef; elapsed: number; progress: number; hit: boolean; index: number } | null;
+  attack: {
+    strike: StrikeDef;
+    elapsed: number;
+    progress: number;
+    hit: boolean;
+    /** Whether the windup -> impact whoosh has already fired for this attack. */
+    whoosh: boolean;
+    index: number;
+  } | null;
   tapAnim: number;
   flinch: number;
   counterAnim: number;
@@ -1097,7 +1119,7 @@ export class GameEngine {
     ) {
       primary.engaged = true;
       const knee = STYLE_BY_ID.muaythai.specials.flyingKnee;
-      this.hero.attack = { strike: knee, elapsed: 0, progress: 0, hit: false, index: 0 };
+      this.hero.attack = { strike: knee, elapsed: 0, progress: 0, hit: false, whoosh: false, index: 0 };
       this.attackCooldown = this.effectiveInterval();
     } else {
       primary.engaged = true;
@@ -1198,6 +1220,12 @@ export class GameEngine {
         const interval = this.effectiveInterval();
         const animationDuration = Math.max(0.05, Math.min(attack.strike.duration, interval * 0.95));
         attack.progress = Math.min(1, attack.elapsed / animationDuration);
+        if (!attack.whoosh && attack.progress >= attack.strike.windupEnd) {
+          attack.whoosh = true;
+          const impactSec = Math.max(0.05, attack.strike.impactMs / 1000);
+          const speed = Math.min(1, ((this.cachedStats.reach + 24) / impactSec) / 1200);
+          this.emitEvent({ type: 'whoosh', speed, heavy: attack.strike.heavy });
+        }
         if (!attack.hit && attack.progress >= attack.strike.hitAt) {
           attack.hit = true;
           this.resolveHeroStrike(attack.strike, 'auto');
@@ -1266,6 +1294,7 @@ export class GameEngine {
           elapsed: 0,
           progress: 0,
           hit: false,
+          whoosh: false,
           gap: 0,
         };
       }
@@ -1280,11 +1309,18 @@ export class GameEngine {
         a.elapsed = 0;
         a.progress = 0;
         a.hit = false;
+        a.whoosh = false;
       }
       return;
     }
     a.elapsed += dt;
     a.progress = Math.min(1, a.elapsed / Math.max(0.05, a.strike.duration));
+    if (!a.whoosh && a.progress >= a.strike.windupEnd) {
+      a.whoosh = true;
+      const impactSec = Math.max(0.05, a.strike.impactMs / 1000);
+      const speed = Math.min(1, ((Math.max(50, enemy.distance) + 24) / impactSec) / 1200);
+      this.emitEvent({ type: 'whoosh', speed, heavy: a.strike.heavy });
+    }
     if (!a.hit && a.progress >= a.strike.hitAt) {
       a.hit = true;
       this.enemyStrikeLands(enemy, a.strike);
@@ -1305,6 +1341,7 @@ export class GameEngine {
           a.elapsed = 0;
           a.progress = 0;
           a.hit = false;
+          a.whoosh = false;
         }
       } else {
         // Panantukan weaken slows enemy attacks: interval grows with each stack.
@@ -1429,6 +1466,7 @@ export class GameEngine {
           heavy: true,
           knockbackVx: -220,
         });
+        this.emitEvent({ type: 'enemyHit', heavy: true, kick: false, master: bossEnemy.masterId !== null });
         if (this.phase !== 'COMBAT') return;
         const heavyStop = this.hitstopDuration(true, false);
         this.freezeEnemyPose(bossEnemy, heavyStop, false);
@@ -1619,6 +1657,7 @@ export class GameEngine {
     this.phase = 'RUNNING';
     this.spawnTimer = 0.35;
     this.emitEvent({ type: 'bossEnd' });
+    this.emitEvent({ type: 'victory', kind: 'master' });
     this.banner = {
       text: awarded ? `MASTER DEFEATED · ${def.name.toUpperCase()} REWARD UNLOCKED!` : `MASTER DEFEATED · ${def.name.toUpperCase()}`,
       time: 0,
@@ -1733,6 +1772,7 @@ export class GameEngine {
       return;
     }
     this.wave += 1;
+    this.emitEvent({ type: 'victory', kind: 'wave' });
     this.bestWave = Math.max(this.bestWave, this.wave);
     this.runBestWave = Math.max(this.runBestWave, this.wave);
     this.applyWaveUnlocks(true);
@@ -2012,7 +2052,7 @@ export class GameEngine {
       if (this.tkdAttackCounter % 4 === 0) strike = style.specials.tornado;
     }
 
-    this.hero.attack = { strike, elapsed: 0, progress: 0, hit: false, index: comboIndex };
+    this.hero.attack = { strike, elapsed: 0, progress: 0, hit: false, whoosh: false, index: comboIndex };
     this.attackCooldown = this.effectiveInterval();
   }
 
@@ -2081,6 +2121,7 @@ export class GameEngine {
     }
     if (this.phase === 'COMBAT' && enemy && !enemy.dying && !this.heroStunned) {
       this.hero.tapAnim = HERO_TAP_DURATION;
+      this.emitEvent({ type: 'whoosh', speed: 0.85, heavy: false });
       this.resolveHeroStrike(this.cachedStats.style.strikes[0], 'tap');
     } else {
       this.hero.tapAnim = Math.max(this.hero.tapAnim, HERO_TAP_DURATION * 0.9);
@@ -2155,8 +2196,17 @@ export class GameEngine {
     // Impact hitstop fires at the hit frame: freeze the attacker and jitter the defender.
     if (dealtToTarget.gt(0)) {
       this.heroImpactHitstop(target, strike, heavyImpact, isCounter);
+      const kick = KICK_STYLE_IDS.has(style.id) || strike.id.toLowerCase().includes('kick');
+      this.emitEvent({
+        type: 'hit',
+        weapon: stats.weapon.id,
+        style: style.id,
+        crit: isCrit,
+        heavy: heavyImpact,
+        master: target.masterId !== null,
+        kick,
+      });
     }
-    this.emitEvent({ type: 'hit', weapon: stats.weapon.id, style: style.id, crit: isCrit });
     // Daily quests + Weapon Virtuoso: strikes landed while a Weapon + Style Synergy is active.
     if (stats.synergy !== null) this.applyProgression(this.progression.onSynergyHit());
     if (isHeavyHook) this.spawnFloat(hitDistance + 14, -104, 'SHOCKWAVE', 'info');
@@ -2370,6 +2420,15 @@ export class GameEngine {
       hitAny = true;
     }
     if (hitAny) {
+      this.emitEvent({
+        type: 'hit',
+        weapon: stats.weapon.id,
+        style: stats.style.id,
+        crit: false,
+        heavy: true,
+        master: targets.some((t) => t.masterId !== null),
+        kick: true,
+      });
       const duration = this.hitstopDuration(true, false);
       this.freezeHeroPose(duration, false);
       for (const target of targets) this.freezeEnemyPose(target, duration, true);
@@ -2431,6 +2490,12 @@ export class GameEngine {
       hitHeight: hitHeightForStrike(strike),
       heavy: isHeavy,
       knockbackVx: knockback,
+    });
+    this.emitEvent({
+      type: 'enemyHit',
+      heavy: isHeavy,
+      kick: strike.id.toLowerCase().includes('kick'),
+      master: enemy.masterId !== null,
     });
     if (this.phase === 'COMBAT') this.enemyImpactHitstop(enemy, strike);
 
