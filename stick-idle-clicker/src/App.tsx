@@ -1,6 +1,7 @@
 import { useEffect } from 'react';
 import { App as CapacitorApp } from '@capacitor/app';
-import { Capacitor } from '@capacitor/core';
+import { Capacitor, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
 import { musicPlayer } from './audio/musicPlayer';
 import { sfx } from './audio/sfx';
@@ -36,13 +37,25 @@ export default function App() {
 
     const configureStatusBar = async () => {
       // Each call is optional: Android 15+ ignores/locks some status bar APIs.
+      // Style.Dark = light icons on the dark sumi-ink background.
       await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
       await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
       if (Capacitor.getPlatform() === 'android') {
         await StatusBar.setBackgroundColor({ color: '#141210' }).catch(() => {});
       }
+      // SystemBars covers both status and navigation bars, including Android 15+.
+      await SystemBars.setStyle({ style: SystemBarsStyle.Dark }).catch(() => {});
     };
     void configureStatusBar();
+
+    // The game canvas is mounted in this commit; fade the native splash over
+    // 300ms (launchFadeOutDuration) and keep launchAutoHide as a fallback.
+    const hideLaunchSplash = () => {
+      requestAnimationFrame(() => {
+        void SplashScreen.hide().catch(() => {});
+      });
+    };
+    hideLaunchSplash();
 
     void CapacitorApp.addListener('appStateChange', ({ isActive }) => {
       if (isActive) {

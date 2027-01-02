@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="sumi_ink">#141210</color>
+    <color name="lantern_glow">#2A1F18</color>
+    <color name="imperial_gold">#E2B04A</color>
+    <color name="gold_soft">#F3D58A</color>
+    <color name="cinnabar">#C83E2B</color>
+    <color name="ivory">#F6EAD4</color>
+    <color name="colorPrimary">#141210</color>
+    <color name="colorPrimaryDark">#141210</color>
+    <color name="colorAccent">#E2B04A</color>
+</resources>
