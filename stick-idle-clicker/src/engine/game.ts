@@ -1613,6 +1613,14 @@ export class GameEngine {
     return true;
   }
 
+  /** Abandon an active Challenge Master duel without a reward and save immediately. */
+  forfeitMasterDuel(): boolean {
+    if (!this.masterDuel) return false;
+    this.finishMasterDuelDefeat('forfeit');
+    this.writeSaveNow(Date.now());
+    return true;
+  }
+
   private finishMasterDuelVictory(enemy: EnemyState): void {
     const def = enemy.masterId !== null ? CHALLENGE_MASTER_BY_ID[enemy.masterId] ?? null : null;
     if (!def) return;
@@ -1667,7 +1675,7 @@ export class GameEngine {
     this.notify();
   }
 
-  private finishMasterDuelDefeat(reason: 'knockout' | 'timeout'): void {
+  private finishMasterDuelDefeat(reason: 'knockout' | 'timeout' | 'forfeit'): void {
     const def = this.masterDuel ? CHALLENGE_MASTER_BY_ID[this.masterDuel.masterId] ?? null : null;
     if (!def) return;
     const enc = this.bossRuntime;
@@ -1704,7 +1712,12 @@ export class GameEngine {
     this.spawnTimer = 0.35;
     this.emitEvent({ type: 'bossEnd' });
     this.banner = {
-      text: reason === 'timeout' ? 'MASTER TRIAL FAILED · TIME UP' : 'MASTER TRIAL FAILED · K.O.',
+      text:
+        reason === 'timeout'
+          ? 'MASTER TRIAL FAILED · TIME UP'
+          : reason === 'forfeit'
+            ? 'MASTER TRIAL LEFT · RETREATED'
+            : 'MASTER TRIAL FAILED · K.O.',
       time: 0,
       duration: BALANCE.waveBannerSeconds * 1.5,
     };

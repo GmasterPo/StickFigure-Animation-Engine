@@ -3,6 +3,7 @@ import type { CSSProperties } from 'react';
 import { sfx } from '../audio/sfx';
 import { CHI_UPGRADES } from '../engine/prestige';
 import type { BuyMode } from '../engine/upgrades';
+import { useBackOverlay } from '../utils/backNavigation';
 import { formatDecimal } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
 import { ChiUpgradeIcon, IconChi } from './Icons';
@@ -20,6 +21,7 @@ const MODES: { mode: BuyMode; label: string }[] = [
 export function DojoTab() {
   const game = useGameState();
   const [confirming, setConfirming] = useState(false);
+  useBackOverlay(confirming, () => setConfirming(false));
   const preview = game.previewPrestige();
 
   return (

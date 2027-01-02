@@ -3,6 +3,7 @@ import { BOSS_BY_ID, bossIdForWave } from '../data/bosses';
 import { CHALLENGE_MASTER_BY_ID, CHALLENGE_MASTERS } from '../data/challengeMasters';
 import { STYLE_BY_ID } from '../data/styles';
 import { WEAPON_BY_ID } from '../data/weapons';
+import { useBackOverlay } from '../utils/backNavigation';
 import { formatDecimal, formatMultiplier } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
 import { MartialEmblem } from './MartialEmblem';
@@ -122,6 +123,7 @@ export function ChallengeMasterTab() {
   const game = useGameState();
   const [questsOpen, setQuestsOpen] = useState(false);
   const [selectedTrophyId, setSelectedTrophyId] = useState<number | null>(null);
+  useBackOverlay(selectedTrophyId !== null, () => setSelectedTrophyId(null));
   const farm = game.getBossFarm();
   const bossActive = game.isBossActive();
   const zone = game.getZone();
@@ -187,11 +189,21 @@ export function ChallengeMasterTab() {
             ) : (
               <>
                 <div className="challenge-card-title">
-                  {summary.reason === 'timeout' ? 'Time ran out' : 'Knocked out'}
+                  {summary.reason === 'timeout'
+                    ? 'Time ran out'
+                    : summary.reason === 'forfeit'
+                      ? 'Retreated from the duel'
+                      : 'Knocked out'}
                 </div>
                 <p className="challenge-card-copy">
-                  Damage dealt: <strong>{formatDecimal(summary.damageDealt)}</strong> /{' '}
-                  {formatDecimal(summary.masterHpMax)} HP. Farm waves and upgrade your weapon, then try again.
+                  {summary.reason === 'forfeit' ? (
+                    'You left the trial without earning a reward. Farm waves and upgrade your weapon, then try again.'
+                  ) : (
+                    <>
+                      Damage dealt: <strong>{formatDecimal(summary.damageDealt)}</strong> /{' '}
+                      {formatDecimal(summary.masterHpMax)} HP. Farm waves and upgrade your weapon, then try again.
+                    </>
+                  )}
                 </p>
               </>
             )}

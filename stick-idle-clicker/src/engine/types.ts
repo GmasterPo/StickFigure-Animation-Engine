@@ -253,7 +253,7 @@ export interface GameView {
 export interface MasterDuelSummary {
   masterId: number;
   result: 'victory' | 'defeat';
-  reason: 'defeated' | 'knockout' | 'timeout';
+  reason: 'defeated' | 'knockout' | 'timeout' | 'forfeit';
   /** Seconds left on the 35s duel timer when the duel ended. */
   timeLeft: number;
   /** Seconds the duel lasted (35 - timeLeft). */

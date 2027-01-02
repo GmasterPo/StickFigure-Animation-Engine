@@ -5,6 +5,7 @@ import {
   DAILY_BOOST_MULT,
   type AchievementRank,
 } from '../data/quests';
+import { useBackOverlay } from '../utils/backNavigation';
 import { formatDecimal, formatDuration } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
 
@@ -58,6 +59,7 @@ function rankLegend(): AchievementRank[] {
 /** Full-screen modal: 3 daily quests, Daily Dojo Chest, 5 tiered achievement tracks. */
 export function QuestsModal({ onClose }: { onClose: () => void }) {
   const g = useGameState();
+  useBackOverlay(true, onClose);
   const tracker = g.progression;
   const quests = tracker.getDailyQuests();
   const chest = tracker.getDailyChestState();

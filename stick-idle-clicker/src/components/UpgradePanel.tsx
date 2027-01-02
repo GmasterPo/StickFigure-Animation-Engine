@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
+import { registerDrawerBackHandler } from '../utils/backNavigation';
 import { useGameState } from '../utils/useGameState';
 import { ChallengeMasterTab } from './ChallengeMasterTab';
 import { DojoTab } from './DojoTab';
@@ -44,6 +45,20 @@ export function UpgradePanel() {
     dojo: dojoUnlocked && game.hasDojoAction(),
   };
   const activeTab: TabId = tab === 'dojo' && !dojoUnlocked ? 'upgrades' : tab;
+  useEffect(() => {
+    return registerDrawerBackHandler(() => {
+      if (menu !== 'upgrades') {
+        setMenu('upgrades');
+        setTab('upgrades');
+        return true;
+      }
+      if (activeTab !== 'upgrades') {
+        setTab('upgrades');
+        return true;
+      }
+      return false;
+    });
+  }, [menu, activeTab]);
   const menuBadges: Record<MenuId, boolean> = {
     upgrades: badges.styles || badges.weapons || badges.dojo,
     challenge: game.getUnclaimedRewardCount() > 0 || Boolean(game.getBossFarm()?.challengeAvailable),

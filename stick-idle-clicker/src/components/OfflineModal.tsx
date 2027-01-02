@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { useBackOverlay } from '../utils/backNavigation';
 import { formatDecimal, formatDuration } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
 
@@ -10,6 +11,7 @@ export function OfflineModal() {
   const game = useGameState();
   const report = game.pendingOffline;
   const open = report !== null;
+  useBackOverlay(open, () => game.dismissOffline());
 
   useEffect(() => {
     if (!open) return;

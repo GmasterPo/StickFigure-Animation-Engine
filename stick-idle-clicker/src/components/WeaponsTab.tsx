@@ -7,6 +7,7 @@ import {
   isDevUnlockAll,
   type ExoticWeaponId,
 } from '../data/monetization';
+import { useBackOverlay } from '../utils/backNavigation';
 import { STYLE_BY_ID } from '../data/styles';
 import { CHALLENGE_MASTER_BY_ID } from '../data/challengeMasters';
 import {
@@ -301,6 +302,7 @@ function ExoticWeaponModal({ weapon, onClose }: { weapon: WeaponDef; onClose: ()
   const canBuy = canAffordExoticWeapon(exoticId);
   const balance = game.getPremiumBalance();
   const pairedStyle = weapon.synergy.target === 'any' ? null : STYLE_BY_ID[weapon.synergy.target];
+  useBackOverlay(true, onClose);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

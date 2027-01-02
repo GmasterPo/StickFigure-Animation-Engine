@@ -11,6 +11,7 @@ import {
 } from '../data/monetization';
 import { HYBRID_STYLES, STYLES, STYLE_BY_ID, type MartialStyle, type StyleId } from '../data/styles';
 import { BELTS, STYLE_MASTERY_BONUSES } from '../engine/mastery';
+import { useBackOverlay } from '../utils/backNavigation';
 import { formatDecimal, formatPercent } from '../utils/format';
 import { useGameState } from '../utils/useGameState';
 import { LockIcon } from './Icons';
@@ -324,6 +325,7 @@ function ExoticPreviewModal({ style, onClose }: { style: MartialStyle; onClose: 
   const canBuy = canAffordExotic(exoticId);
   const balance = game.getPremiumBalance();
   const brownBonus = STYLE_MASTERY_BONUSES.find((bonus) => bonus.styleId === style.id && bonus.tier === 'brown');
+  useBackOverlay(true, onClose);
 
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {

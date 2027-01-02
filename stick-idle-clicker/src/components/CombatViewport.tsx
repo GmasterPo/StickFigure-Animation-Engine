@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type CSSProperties, type PointerEvent } fr
 import { CombatRenderer } from '../canvas/renderer';
 import { STYLE_BY_ID } from '../data/styles';
 import { game } from '../engine/instance';
+import { useBackOverlay } from '../utils/backNavigation';
 import { useGameState } from '../utils/useGameState';
 import { MartialEmblem } from './MartialEmblem';
 
@@ -55,6 +56,7 @@ export function CombatViewport() {
       setPaused(false);
     }
   };
+  useBackOverlay(diagOpen, () => changeDiagnostics(false));
 
   useEffect(() => {
     const wrap = wrapRef.current;
