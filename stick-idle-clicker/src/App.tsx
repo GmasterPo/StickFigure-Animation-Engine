@@ -39,7 +39,7 @@ export default function App() {
       await StatusBar.setStyle({ style: Style.Dark }).catch(() => {});
       await StatusBar.setOverlaysWebView({ overlay: false }).catch(() => {});
       if (Capacitor.getPlatform() === 'android') {
-        await StatusBar.setBackgroundColor({ color: '#0b0f17' }).catch(() => {});
+        await StatusBar.setBackgroundColor({ color: '#141210' }).catch(() => {});
       }
     };
     void configureStatusBar();

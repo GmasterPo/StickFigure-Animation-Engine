@@ -24,7 +24,7 @@ export function AudioBar() {
   const emptyLabel = !state.ready && !state.unavailable ? 'Loading music…' : 'No music tracks yet';
 
   return (
-    <div className="audio-bar" data-testid="audio-bar">
+    <div className={`audio-bar ${track ? '' : 'audio-bar-empty'}`} data-testid="audio-bar">
       <div className="audio-bar-row">
         <span className={`audio-note ${state.playing ? 'playing' : ''}`} aria-hidden="true">
           ♪

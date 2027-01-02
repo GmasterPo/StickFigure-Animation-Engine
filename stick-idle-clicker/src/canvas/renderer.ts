@@ -126,10 +126,10 @@ interface FigureColors {
 }
 
 const HERO_COLORS: FigureColors = {
-  near: '#eef4ff',
-  far: '#8fa6cd',
-  head: '#f8fbff',
-  accent: '#7dd3fc',
+  near: '#f3ead8',
+  far: '#b8a88e',
+  head: '#fff7e8',
+  accent: '#E2B04A',
 };
 
 interface FigureOptions {
@@ -1955,31 +1955,31 @@ function drawStrikeTrail(
 function floatColor(kind: FloatKind): string {
   switch (kind) {
     case 'crit':
-      return '#ffd166';
+      return '#E2B04A';
     case 'gold':
-      return '#f5c451';
+      return '#E2B04A';
     case 'splash':
-      return '#06D6A0';
+      return '#46A87D';
     case 'bleed':
-      return '#ff6b8b';
+      return '#d96a5a';
     case 'parry':
-      return '#38bdf8';
+      return '#d9b46a';
     case 'info':
-      return '#cbd5e1';
+      return '#e8dcc4';
     case 'execute':
-      return '#bae6fd';
+      return '#f3d58a';
     case 'reflect':
-      return '#F4A261';
+      return '#e08a3c';
     case 'counter':
-      return '#ffd166';
+      return '#E2B04A';
     case 'gem':
-      return '#f0abfc';
+      return '#e6a6c8';
     case 'advantage':
-      return '#ffe066';
+      return '#E2B04A';
     case 'hurt':
-      return '#fb7185';
+      return '#e06a55';
     default:
-      return '#f8fafc';
+      return '#f4ead6';
   }
 }
 
@@ -2300,25 +2300,40 @@ export class CombatRenderer {
   private drawSky(time: number, tint: string): void {
     const { ctx, width, height } = this;
     const horizon = height * 0.85;
+    // Warm Sumi ink & aged lacquer sky instead of cold navy.
     const sky = ctx.createLinearGradient(0, 0, 0, horizon);
-    sky.addColorStop(0, '#070b1a');
-    sky.addColorStop(0.45, '#121c3a');
-    sky.addColorStop(0.78, '#3a2b55');
-    sky.addColorStop(1, '#7a4258');
+    sky.addColorStop(0, '#141210');
+    sky.addColorStop(0.45, '#231d18');
+    sky.addColorStop(0.78, '#33271f');
+    sky.addColorStop(1, '#4a3325');
     ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, width, horizon);
+
+    // Soft ink-wash clouds: broad radial washes across the paper sky.
+    const inkWashA = ctx.createRadialGradient(width * 0.18, height * 0.08, 0, width * 0.18, height * 0.08, width * 0.72);
+    inkWashA.addColorStop(0, 'rgba(8, 6, 5, 0.5)');
+    inkWashA.addColorStop(0.6, 'rgba(8, 6, 5, 0.12)');
+    inkWashA.addColorStop(1, 'rgba(8, 6, 5, 0)');
+    ctx.fillStyle = inkWashA;
+    ctx.fillRect(0, 0, width, horizon);
+    const inkWashB = ctx.createRadialGradient(width * 0.82, height * 0.34, 0, width * 0.82, height * 0.34, width * 0.62);
+    inkWashB.addColorStop(0, 'rgba(226, 176, 74, 0.1)');
+    inkWashB.addColorStop(0.55, 'rgba(200, 62, 43, 0.05)');
+    inkWashB.addColorStop(1, 'rgba(20, 18, 16, 0)');
+    ctx.fillStyle = inkWashB;
     ctx.fillRect(0, 0, width, horizon);
 
     // Zone tint wash: shifts smoothly during a 5-wave Zone Shift.
     const wash = ctx.createLinearGradient(0, 0, 0, horizon);
-    wash.addColorStop(0, hexAlpha(tint, 0.2));
-    wash.addColorStop(0.55, hexAlpha(tint, 0.08));
-    wash.addColorStop(1, hexAlpha(tint, 0.2));
+    wash.addColorStop(0, hexAlpha(tint, 0.18));
+    wash.addColorStop(0.55, hexAlpha(tint, 0.07));
+    wash.addColorStop(1, hexAlpha(tint, 0.16));
     ctx.fillStyle = wash;
     ctx.fillRect(0, 0, width, horizon);
 
-    ctx.fillStyle = '#cfe0ff';
+    ctx.fillStyle = '#e8d8b8';
     for (const star of this.stars) {
-      ctx.globalAlpha = 0.3 + 0.35 * Math.sin(time * 1.4 + star.phase);
+      ctx.globalAlpha = 0.16 + 0.2 * Math.sin(time * 1.4 + star.phase);
       ctx.beginPath();
       ctx.arc(star.x * width, star.y * height * 0.5, star.size, 0, TAU);
       ctx.fill();
@@ -2327,16 +2342,16 @@ export class CombatRenderer {
 
     const sunX = width * 0.74;
     const sunY = height * 0.23;
-    const sunR = height * 0.085;
+    const sunR = height * 0.075;
     const glow = ctx.createRadialGradient(sunX, sunY, sunR * 0.2, sunX, sunY, sunR * 3.2);
-    glow.addColorStop(0, 'rgba(255, 201, 128, 0.55)');
-    glow.addColorStop(0.4, 'rgba(255, 160, 110, 0.18)');
-    glow.addColorStop(1, 'rgba(255, 160, 110, 0)');
+    glow.addColorStop(0, 'rgba(226, 176, 74, 0.42)');
+    glow.addColorStop(0.4, 'rgba(200, 120, 62, 0.14)');
+    glow.addColorStop(1, 'rgba(200, 120, 62, 0)');
     ctx.fillStyle = glow;
     ctx.beginPath();
     ctx.arc(sunX, sunY, sunR * 3.2, 0, TAU);
     ctx.fill();
-    ctx.fillStyle = '#ffd08a';
+    ctx.fillStyle = '#D9A84E';
     ctx.beginPath();
     ctx.arc(sunX, sunY, sunR, 0, TAU);
     ctx.fill();
@@ -2358,7 +2373,7 @@ export class CombatRenderer {
       const x0 = offset + k * period;
       const peakX = x0 + period * 0.5;
       const peakY = baseY - h;
-      ctx.fillStyle = '#1c2748';
+      ctx.fillStyle = '#1c1612';
       ctx.beginPath();
       ctx.moveTo(x0 - 2, baseY + 2);
       ctx.lineTo(peakX, peakY);
@@ -2366,7 +2381,7 @@ export class CombatRenderer {
       ctx.closePath();
       ctx.fill();
 
-      ctx.fillStyle = 'rgba(190, 210, 255, 0.16)';
+      ctx.fillStyle = 'rgba(226, 176, 74, 0.12)';
       ctx.beginPath();
       ctx.moveTo(peakX, peakY);
       ctx.lineTo(peakX - period * 0.09, peakY + h * 0.24);
@@ -2399,8 +2414,8 @@ export class CombatRenderer {
     };
 
     const fill = ctx.createLinearGradient(0, groundY - height * 0.2, 0, groundY);
-    fill.addColorStop(0, '#141e38');
-    fill.addColorStop(1, '#0b1222');
+    fill.addColorStop(0, '#241d17');
+    fill.addColorStop(1, '#120f0c');
     ctx.fillStyle = fill;
     ctx.beginPath();
     ctx.moveTo(0, groundY + 1);
@@ -2409,7 +2424,7 @@ export class CombatRenderer {
     ctx.closePath();
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(120, 150, 220, 0.28)';
+    ctx.strokeStyle = 'rgba(180, 146, 92, 0.28)';
     ctx.lineWidth = 1.5;
     ctx.beginPath();
     for (let x = 0; x <= width + 16; x += 16) {
@@ -2437,7 +2452,7 @@ export class CombatRenderer {
         const range = width + 240;
         const x = width + 120 - mod(scrollPx * streak.speed + width * streak.shift, range);
         const y = height * streak.y;
-        ctx.strokeStyle = `rgba(190, 215, 255, ${streak.alpha})`;
+        ctx.strokeStyle = `rgba(230, 205, 160, ${streak.alpha})`;
         ctx.lineWidth = 1.5;
         ctx.beginPath();
         ctx.moveTo(x, y);
@@ -2448,18 +2463,18 @@ export class CombatRenderer {
     }
 
     const fill = ctx.createLinearGradient(0, groundY, 0, height);
-    fill.addColorStop(0, '#0c1324');
-    fill.addColorStop(1, '#04070e');
+    fill.addColorStop(0, '#1c1713');
+    fill.addColorStop(1, '#0b0908');
     ctx.fillStyle = fill;
     ctx.fillRect(0, groundY, width, height - groundY);
 
     // Zone tint on the training floor.
-    ctx.fillStyle = hexAlpha(tint, 0.1);
+    ctx.fillStyle = hexAlpha(tint, 0.08);
     ctx.fillRect(0, groundY, width, height - groundY);
 
-    ctx.fillStyle = 'rgba(125, 211, 252, 0.09)';
+    ctx.fillStyle = 'rgba(226, 176, 74, 0.1)';
     ctx.fillRect(0, groundY - 3, width, 4);
-    ctx.strokeStyle = '#9fb9ee';
+    ctx.strokeStyle = '#b08a52';
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(0, groundY);
@@ -2470,7 +2485,7 @@ export class CombatRenderer {
     // toward -X, the same direction as the far and mid layers.
     const step = 44;
     const offset = -mod(scrollPx, step);
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.22)';
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.24)';
     ctx.lineWidth = 2;
     ctx.lineCap = 'round';
     for (let x = offset - step; x < width + step; x += step) {
@@ -2479,7 +2494,7 @@ export class CombatRenderer {
       ctx.lineTo(x - 10, groundY + 21);
       ctx.stroke();
     }
-    ctx.strokeStyle = 'rgba(125, 211, 252, 0.1)';
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.1)';
     for (let x = offset - step * 0.5; x < width + step; x += step) {
       const bob = Math.sin(time * 4 + x * 0.02) * 1.2;
       ctx.beginPath();
@@ -2847,19 +2862,20 @@ export class CombatRenderer {
 
     ctx.save();
     roundRect(ctx, x - w / 2, y, w, h, h / 2);
-    ctx.fillStyle = 'rgba(6, 10, 20, 0.78)';
+    ctx.fillStyle = 'rgba(18, 14, 11, 0.84)';
     ctx.fill();
     if (ratio > 0) {
       const grad = ctx.createLinearGradient(x - w / 2, 0, x + w / 2, 0);
       if (hit) {
-        grad.addColorStop(0, '#f87171');
-        grad.addColorStop(1, '#fecaca');
+        grad.addColorStop(0, '#C83E2B');
+        grad.addColorStop(1, '#f1c7a8');
       } else if (low) {
-        grad.addColorStop(0, '#ef4444');
-        grad.addColorStop(1, '#fb923c');
+        grad.addColorStop(0, '#C83E2B');
+        grad.addColorStop(1, '#e08a3c');
       } else {
-        grad.addColorStop(0, '#22c55e');
-        grad.addColorStop(1, '#5eead4');
+        // Celadon jade HP bar.
+        grad.addColorStop(0, '#2f8f68');
+        grad.addColorStop(1, '#7fd1ad');
       }
       ctx.globalAlpha = pulse;
       roundRect(ctx, x - w / 2 + 1, y + 1, Math.max(2, (w - 2) * ratio), h - 2, (h - 2) / 2);
@@ -2868,7 +2884,7 @@ export class CombatRenderer {
       ctx.globalAlpha = 1;
     }
     roundRect(ctx, x - w / 2, y, w, h, h / 2);
-    ctx.strokeStyle = 'rgba(200, 220, 255, 0.4)';
+    ctx.strokeStyle = 'rgba(212, 175, 55, 0.42)';
     ctx.lineWidth = 1;
     ctx.stroke();
 
@@ -2878,10 +2894,10 @@ export class CombatRenderer {
     ctx.textBaseline = 'bottom';
     ctx.lineJoin = 'round';
     ctx.lineWidth = 2.5;
-    ctx.strokeStyle = 'rgba(4, 7, 15, 0.8)';
+    ctx.strokeStyle = 'rgba(10, 7, 5, 0.86)';
     const label = `HP ${Math.ceil(view.hero.hp)}/${Math.round(hpMax)}`;
     ctx.strokeText(label, x, y - 2.5 * ui);
-    ctx.fillStyle = hit ? '#fecaca' : low ? '#fca5a5' : '#bbf7d0';
+    ctx.fillStyle = hit ? '#ffd9c9' : low ? '#f5b3a4' : '#bde6d2';
     ctx.fillText(label, x, y - 2.5 * ui);
     ctx.restore();
   }
@@ -3929,7 +3945,8 @@ export class CombatRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
-    for (const f of view.floats) {
+    for (let i = 0; i < view.floats.length; i += 1) {
+      const f = view.floats[i];
       const alpha = clamp01((f.life / f.maxLife) * 2.2);
       if (alpha <= 0) continue;
       const small = f.kind === 'bleed' || f.kind === 'info' || f.kind === 'splash' || f.kind === 'hurt';
@@ -3943,24 +3960,38 @@ export class CombatRenderer {
               : 16 * ui;
       ctx.globalAlpha = alpha;
       ctx.font = `800 ${Math.round(size)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
-      const sx = heroX + f.x * scale;
-      const sy = groundY + f.y * scale;
-      ctx.lineWidth = 3.2;
-      ctx.strokeStyle = 'rgba(4, 7, 15, 0.85)';
+      // Stable per-label radial spread keeps stacked combo numbers legible.
+      let hash = i * 17;
+      for (let c = 0; c < f.text.length; c += 1) hash = (hash * 31 + f.text.charCodeAt(c)) | 0;
+      const angle = (Math.abs(hash) % 360) * (Math.PI / 180);
+      const spread = (2.2 + (i % 4) * 1.2) * ui;
+      const sx = heroX + f.x * scale + Math.cos(angle) * spread;
+      const sy = groundY + f.y * scale + Math.sin(angle) * spread * 0.65;
+      // Dark ink outline + soft drop-shadow for contrast over fighters and effects.
+      ctx.shadowColor = 'rgba(10, 7, 5, 0.92)';
+      ctx.shadowBlur = 4.5 * ui;
+      ctx.shadowOffsetY = 1.6 * ui;
+      ctx.lineWidth = 4.2;
+      ctx.strokeStyle = 'rgba(13, 10, 8, 0.96)';
       ctx.strokeText(f.text, sx, sy);
+      ctx.shadowBlur = 0;
+      ctx.shadowOffsetY = 0;
       ctx.fillStyle = floatColor(f.kind);
       ctx.fillText(f.text, sx, sy);
       if (f.tag) {
         // Small caption under the number, e.g. the gold "ADVANTAGE" tag.
         ctx.font = `900 ${Math.round(7.4 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
-        ctx.lineWidth = 2.4;
-        ctx.strokeStyle = 'rgba(4, 7, 15, 0.9)';
+        ctx.lineWidth = 3.2;
+        ctx.strokeStyle = 'rgba(13, 10, 8, 0.96)';
         const tagY = sy + size * 0.62 + 4.5 * ui;
         ctx.strokeText(f.tag, sx, tagY);
-        ctx.fillStyle = '#ffe066';
+        ctx.fillStyle = '#E2B04A';
         ctx.fillText(f.tag, sx, tagY);
       }
     }
+    ctx.shadowColor = 'transparent';
+    ctx.shadowBlur = 0;
+    ctx.shadowOffsetY = 0;
     ctx.globalAlpha = 1;
   }
 
@@ -4106,8 +4137,8 @@ export class CombatRenderer {
     const h = 56;
     const low = boss.timeLeft <= 5;
     ctx.save();
-    roundRect(ctx, x, y, w, h, 10);
-    ctx.fillStyle = 'rgba(8, 11, 22, 0.88)';
+    roundRect(ctx, x, y, w, h, 6);
+    ctx.fillStyle = 'rgba(20, 16, 12, 0.92)';
     ctx.fill();
     ctx.strokeStyle = arch.badge;
     ctx.lineWidth = 1.6;
@@ -4246,57 +4277,84 @@ export class CombatRenderer {
     const { ctx, width, height } = this;
     const ui = Math.max(0.85, Math.min(1.25, height / 320));
 
+    const serif = '"Palatino Linotype", "Book Antiqua", Palatino, Georgia, "Songti SC", serif';
+    // Traditional ink-wood nameplate plaque with gold corner brackets.
+    const drawPlaque = (bx: number, by: number, bw: number, bh: number, accent: string): void => {
+      roundRect(ctx, bx, by, bw, bh, 4);
+      const plate = ctx.createLinearGradient(0, by, 0, by + bh);
+      plate.addColorStop(0, 'rgba(52, 41, 30, 0.95)');
+      plate.addColorStop(0.55, 'rgba(34, 27, 21, 0.95)');
+      plate.addColorStop(1, 'rgba(21, 17, 14, 0.96)');
+      ctx.fillStyle = plate;
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(212, 175, 55, 0.4)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      roundRect(ctx, bx + 2.5, by + 2.5, bw - 5, bh - 5, 2);
+      ctx.strokeStyle = 'rgba(212, 175, 55, 0.14)';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+      // Corner notch / bracket accents.
+      const bl = Math.min(6, bh * 0.28);
+      ctx.strokeStyle = hexAlpha(accent, 0.85);
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(bx + 2, by + 2 + bl);
+      ctx.lineTo(bx + 2, by + 2);
+      ctx.lineTo(bx + 2 + bl, by + 2);
+      ctx.moveTo(bx + bw - 2 - bl, by + 2);
+      ctx.lineTo(bx + bw - 2, by + 2);
+      ctx.lineTo(bx + bw - 2, by + 2 + bl);
+      ctx.moveTo(bx + 2, by + bh - 2 - bl);
+      ctx.lineTo(bx + 2, by + bh - 2);
+      ctx.lineTo(bx + 2 + bl, by + bh - 2);
+      ctx.moveTo(bx + bw - 2 - bl, by + bh - 2);
+      ctx.lineTo(bx + bw - 2, by + bh - 2);
+      ctx.lineTo(bx + bw - 2, by + bh - 2 - bl);
+      ctx.stroke();
+    };
+
     if (view.boss) {
-      // Stage Boss HUD replaces the phase pill while a boss is on the lane.
+      // Stage Boss HUD replaces the phase plaque while a boss is on the lane.
       this.drawBossHud(view.boss, ui, view.time);
     } else {
       const labels = { RUNNING: 'RUNNING', COMBAT: 'COMBAT', DYING: 'K.O.' } as const;
-      const dots = { RUNNING: '#7dd3fc', COMBAT: '#fb7185', DYING: '#f5c451' } as const;
+      const dots = { RUNNING: '#46A87D', COMBAT: '#C83E2B', DYING: '#E2B04A' } as const;
       const text = labels[view.phase];
-      ctx.font = `800 ${Math.round(10 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+      ctx.font = `800 ${Math.round(10.5 * ui)}px ${serif}`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
       const textWidth = ctx.measureText(text).width;
-      const pillW = textWidth + 30 * ui;
-      const pillH = 24 * ui;
+      const pillW = textWidth + 34 * ui;
+      const pillH = 25 * ui;
       const px = 12;
       const py = 12;
-      roundRect(ctx, px, py, pillW, pillH, pillH / 2);
-      ctx.fillStyle = 'rgba(8, 12, 24, 0.62)';
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(148, 178, 230, 0.25)';
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      drawPlaque(px, py, pillW, pillH, dots[view.phase]);
       ctx.fillStyle = dots[view.phase];
       ctx.beginPath();
-      ctx.arc(px + 12 * ui, py + pillH / 2, 3.2 * ui, 0, TAU);
+      ctx.arc(px + 13 * ui, py + pillH / 2, 3.2 * ui, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = '#e2ecff';
-      ctx.fillText(text, px + 20 * ui, py + pillH / 2 + 0.5);
+      ctx.fillStyle = '#f2e3c5';
+      ctx.fillText(text, px + 22 * ui, py + pillH / 2 + 0.5);
     }
 
-    // Zone / stance status chips under the phase pill (under the Boss HUD while a boss is active).
+    // Zone / stance status plaques under the phase plaque (under the Boss HUD while a boss is active).
     const zoneTint = mixHex(view.zone.tintFrom, view.zone.tint, view.zone.blend);
-    let chipY = view.boss ? 72 * ui : 44 * ui;
+    let chipY = view.boss ? 72 * ui : 45 * ui;
     const chipX = 12;
     const drawChip = (text: string, color: string): void => {
       ctx.font = `800 ${Math.round(8.2 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
       ctx.textAlign = 'left';
       ctx.textBaseline = 'middle';
-      const w = ctx.measureText(text).width + 24 * ui;
-      const h = 17 * ui;
-      roundRect(ctx, chipX, chipY, w, h, h / 2);
-      ctx.fillStyle = 'rgba(8, 12, 24, 0.66)';
-      ctx.fill();
-      ctx.strokeStyle = hexAlpha(color, 0.5);
-      ctx.lineWidth = 1;
-      ctx.stroke();
+      const w = ctx.measureText(text).width + 27 * ui;
+      const h = 19 * ui;
+      drawPlaque(chipX, chipY, w, h, color);
       ctx.fillStyle = color;
       ctx.beginPath();
-      ctx.arc(chipX + 9 * ui, chipY + h / 2, 2.6 * ui, 0, TAU);
+      ctx.arc(chipX + 10 * ui, chipY + h / 2, 2.6 * ui, 0, TAU);
       ctx.fill();
-      ctx.fillStyle = '#e2ecff';
-      ctx.fillText(text, chipX + 15 * ui, chipY + h / 2 + 0.5);
+      ctx.fillStyle = '#f2e3c5';
+      ctx.fillText(text, chipX + 16 * ui, chipY + h / 2 + 0.5);
       chipY += h + 4 * ui;
     };
     drawChip(`ZONE · ${view.zone.name.toUpperCase()}`, zoneTint);
@@ -4313,8 +4371,8 @@ export class CombatRenderer {
       ctx.globalAlpha = alpha;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = `800 ${Math.round(11 * ui)}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
-      ctx.fillStyle = '#dbeafe';
+      ctx.font = `800 ${Math.round(10.5 * ui)}px ${serif}`;
+      ctx.fillStyle = '#ecdcc0';
       // Sits just above the Quick-Swap dock at the bottom edge of the viewport.
       ctx.fillText('TAP TO STRIKE', width / 2, height - 40);
       ctx.globalAlpha = 1;
@@ -4332,18 +4390,33 @@ export class CombatRenderer {
         ctx.textAlign = 'center';
         ctx.textBaseline = 'middle';
         ctx.lineJoin = 'round';
-        ctx.font = `900 ${size}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+        ctx.font = `900 ${size}px ${serif}`;
         // Shrink long banners (Zone Shift / Boss Escaped) so they always fit the lane width.
-        const measure = ctx.measureText(banner.text).width;
+        let measure = ctx.measureText(banner.text).width;
         if (measure > width - 24) {
           size = Math.max(14, Math.floor((size * (width - 24)) / measure));
-          ctx.font = `900 ${size}px ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+          ctx.font = `900 ${size}px ${serif}`;
+          measure = ctx.measureText(banner.text).width;
         }
+        const bannerY = height * 0.27;
         ctx.lineWidth = 6;
-        ctx.strokeStyle = 'rgba(4, 7, 15, 0.78)';
-        ctx.strokeText(banner.text, width / 2, height * 0.27);
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillText(banner.text, width / 2, height * 0.27);
+        ctx.strokeStyle = 'rgba(10, 7, 5, 0.86)';
+        ctx.strokeText(banner.text, width / 2, bannerY);
+        ctx.fillStyle = '#f4e2bf';
+        ctx.shadowColor = 'rgba(226, 176, 74, 0.35)';
+        ctx.shadowBlur = 10;
+        ctx.fillText(banner.text, width / 2, bannerY);
+        ctx.shadowBlur = 0;
+        // Cinnabar-and-gold brush rule under the banner title.
+        const ruleW = Math.max(40, Math.min(width * 0.5, measure * 0.72));
+        const ruleY = bannerY + size * 0.62;
+        const rule = ctx.createLinearGradient(width / 2 - ruleW / 2, 0, width / 2 + ruleW / 2, 0);
+        rule.addColorStop(0, 'rgba(200, 62, 43, 0)');
+        rule.addColorStop(0.2, '#C83E2B');
+        rule.addColorStop(0.8, '#E2B04A');
+        rule.addColorStop(1, 'rgba(226, 176, 74, 0)');
+        ctx.fillStyle = rule;
+        ctx.fillRect(width / 2 - ruleW / 2, ruleY, ruleW, 2);
         ctx.restore();
       }
     }

@@ -172,7 +172,10 @@ export function CombatViewport() {
   };
 
   return (
-    <div className={`viewport ${bossActive ? 'viewport-boss' : ''}`} ref={wrapRef}>
+    <div
+      className={`viewport ${bossActive ? 'viewport-boss' : ''} ${bossFarm?.challengeAvailable ? 'viewport-has-challenge' : ''}`}
+      ref={wrapRef}
+    >
       <canvas
         ref={canvasRef}
         className="viewport-canvas"
@@ -181,7 +184,7 @@ export function CombatViewport() {
         role="button"
         aria-label="Combat arena. Tap for a bonus strike, or tap in the gold ring to counter a boss attack."
       />
-      {!bossActive && (
+      {!bossActive && !bossFarm?.challengeAvailable && (
         <div className="viewport-tag" aria-hidden="true">
           SHADOW STICK
         </div>

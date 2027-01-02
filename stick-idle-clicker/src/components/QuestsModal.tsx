@@ -32,7 +32,12 @@ export function QuestsButton() {
         data-testid="quests-btn"
       >
         <span className="quests-btn-icon" aria-hidden="true">
-          🏆
+          <svg viewBox="0 0 24 24" width="19" height="19" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M7 3.5h10v4.2a5 5 0 0 1-10 0V3.5Z" />
+            <path d="M7 5H4.2v1.4A3.1 3.1 0 0 0 7.3 9.5M17 5h2.8v1.4a3.1 3.1 0 0 1-3.1 3.1" />
+            <path d="M12 12.7v3.6M8.6 19.6h6.8M9.5 16.3h5l.9 3.3h-6.8l.9-3.3Z" />
+            <path d="m12 6 .75 1.5 1.65.25-1.2 1.17.28 1.64L12 9.78l-1.48.78.28-1.64-1.2-1.17 1.65-.25L12 6Z" fill="currentColor" stroke="none" />
+          </svg>
         </span>
         <span className="quests-btn-label">Quests</span>
         {unclaimed > 0 && (

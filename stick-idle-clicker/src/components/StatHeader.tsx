@@ -10,25 +10,27 @@ export function StatHeader() {
 
   return (
     <header className="stat-header">
-      <div className="stat-block stat-block-gold">
-        <div className="stat-label">Gold</div>
-        <div className="stat-value stat-gold" data-testid="gold">
-          {formatDecimal(game.gold)}
+      <div className="stat-strip">
+        <div className="stat-block stat-block-gold">
+          <div className="stat-label">Gold</div>
+          <div className="stat-value stat-gold" data-testid="gold">
+            {formatDecimal(game.gold)}
+          </div>
         </div>
-      </div>
-      <div className="stat-block">
-        <div className="stat-label">Wave</div>
-        <div className="stat-value stat-wave" data-testid="wave">
-          {game.wave}
+        <div className="stat-block">
+          <div className="stat-label">Wave</div>
+          <div className="stat-value stat-wave" data-testid="wave">
+            {game.wave}
+          </div>
         </div>
-      </div>
-      <div className="stat-block">
-        <div className="stat-label">DPS</div>
-        <div className="stat-value stat-dps" data-testid="dps">
-          {formatDecimal(stats.dps)}
+        <div className="stat-block">
+          <div className="stat-label">DPS</div>
+          <div className="stat-value stat-dps" data-testid="dps">
+            {formatDecimal(stats.dps)}
+          </div>
         </div>
+        <QuestsButton />
       </div>
-      <QuestsButton />
       <AudioBar />
     </header>
   );
