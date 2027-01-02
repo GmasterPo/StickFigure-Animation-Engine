@@ -42,6 +42,8 @@ src/
     instance.ts  shared singleton (+ window.__shadowStick dev hook)
   canvas/
     rig.ts       forward kinematics, keyframe interpolation and strike easing/stagger
+    spring.ts    SpringAngle 1D angular spring-damper
+    secondaryMotion.ts  spring-driven head, off-hand and weapon follow-through
     renderer.ts  Canvas 2D drawing: background, figures, weapons, juice, HUD
   rigMath.ts     shared skeleton proportions, two-bone IK and vector helpers
   data/
@@ -86,7 +88,9 @@ src/
    hit triggers a 45 ms per-fighter hit-stop (75 ms heavy, 85 ms counter) that
    freezes the attacker and defender poses with a small defender jitter while
    the render loop keeps running; crits add screen shake, and damage, splash,
-   bleed, parry, stun and gold numbers float up as text.
+   bleed, parry, stun and gold numbers float up as text. Secondary springs add
+   head lag, off-hand counterbalance and weapon drag at the final angle stage
+   (paused during hitstop and reset on spawn, wave changes and style switches).
 
 ## Player health & enemy attack patterns
 

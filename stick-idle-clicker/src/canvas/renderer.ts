@@ -12,7 +12,13 @@ import {
 } from '../data/styles';
 import { WEAPON_BY_ID, type WeaponDef, type WeaponId } from '../data/weapons';
 import { weaponStrikeFor, type WeaponStrikeDef } from '../data/weaponStrikes';
-import type { BossView, EnemyView, FloatKind, GameView } from '../engine/types';
+import type { BossView, EnemyView, FloatKind, GamePhase, GameView } from '../engine/types';
+import {
+  createSecondaryMotionState,
+  updateSecondaryMotion,
+  withSecondaryOffsets,
+  type SecondaryMotionState,
+} from './secondaryMotion';
 import {
   computeRig,
   computeStancePose,
@@ -115,6 +121,8 @@ interface FigureOptions {
   enemyWeapon?: EnemyWeapon;
   /** Stage Boss id: draws the boss gear and longer flowing headband trails. */
   boss?: BossId | null;
+  /** Spring-driven wrist/weapon tilt offset in degrees. */
+  weaponTilt?: number;
   strokeMult?: number;
   glow?: string;
   time: number;
@@ -284,13 +292,21 @@ function drawWeaponArt(
   weapon: WeaponDef,
   anchors: WeaponAnchors,
   anim?: WeaponAnim,
+  tiltDeg = 0,
 ): void {
   const { kind, length, grip, width, color, accent } = weapon.draw;
   const hand = anchors.handFront;
   const handBack = anchors.handBack;
-  // Lead forearm vector (elbow -> hand); the weapon rotates with it.
-  const d = forearmVector(hand, anchors.handTipFront, anchors.forearmFrontAngle);
-  const db = forearmVector(handBack, anchors.handTipBack, anchors.forearmBackAngle);
+  // Lead forearm vector (elbow -> hand); the weapon rotates with it plus the
+  // spring-driven wrist tilt offset applied at the final draw stage.
+  const rawD = forearmVector(hand, anchors.handTipFront, anchors.forearmFrontAngle);
+  const rawDb = forearmVector(handBack, anchors.handTipBack, anchors.forearmBackAngle);
+  const tilt = tiltDeg * DEG;
+  const ct = Math.cos(tilt);
+  const st = Math.sin(tilt);
+  const tiltVec = (v: Vec): Vec => ({ x: v.x * ct + v.y * st, y: -v.x * st + v.y * ct });
+  const d = tiltDeg === 0 ? rawD : tiltVec(rawD);
+  const db = tiltDeg === 0 ? rawDb : tiltVec(rawDb);
   const nx = -d.y;
   const ny = d.x;
   const trailColor = anim?.trailColor ?? accent;
@@ -930,12 +946,13 @@ function drawEnemyWeapon(
   kind: EnemyWeapon,
   near: string,
   accent: string,
+  tiltDeg = 0,
 ): void {
-  const fdx = Math.sin(rig.forearmFrontAngle * DEG);
-  const fdy = Math.cos(rig.forearmFrontAngle * DEG);
+  const fdx = Math.sin((rig.forearmFrontAngle + tiltDeg) * DEG);
+  const fdy = Math.cos((rig.forearmFrontAngle + tiltDeg) * DEG);
   const hand = rig.handFront;
-  const bdx = Math.sin(rig.forearmBackAngle * DEG);
-  const bdy = Math.cos(rig.forearmBackAngle * DEG);
+  const bdx = Math.sin((rig.forearmBackAngle + tiltDeg) * DEG);
+  const bdy = Math.cos((rig.forearmBackAngle + tiltDeg) * DEG);
   const handB = rig.handBack;
 
   if (kind === 'club') {
@@ -1638,6 +1655,13 @@ export class CombatRenderer {
   private stanceBlendStartMs = 0;
   /** Dev-only POSE GUIDES overlay (joints, knee angles, ground plane). */
   private poseGuides = false;
+  /** Secondary spring motion state, reset on spawn, wave/phase changes and style/weapon swaps. */
+  private heroSprings: SecondaryMotionState = createSecondaryMotionState();
+  private enemySprings = new Map<number, SecondaryMotionState>();
+  private springWave = -1;
+  private springPhase: GamePhase | null = null;
+  private springStyleId: StyleId | null = null;
+  private springWeaponId: WeaponId | null = null;
 
   constructor(canvas: HTMLCanvasElement) {
     const ctx = canvas.getContext('2d');
@@ -1691,6 +1715,31 @@ export class CombatRenderer {
     return this.currentStanceTargets(time, nowMs) ?? animateStance(def.targets, def.motion, time);
   }
 
+  /** Reset secondary springs on spawns, wave/phase changes and style/weapon swaps. */
+  private syncSecondaryLifecycle(view: GameView): void {
+    const waveChanged = view.wave !== this.springWave;
+    const phaseChanged = view.phase !== this.springPhase;
+    if (waveChanged || phaseChanged) {
+      this.heroSprings = createSecondaryMotionState();
+      this.enemySprings.clear();
+    } else if (view.styleId !== this.springStyleId || view.weaponId !== this.springWeaponId) {
+      this.heroSprings = createSecondaryMotionState();
+    }
+    this.springWave = view.wave;
+    this.springPhase = view.phase;
+    this.springStyleId = view.styleId;
+    this.springWeaponId = view.weaponId;
+    // Drop spring state for enemies that left the lane (corpse, wave clear).
+    if (view.enemies.length === 0) {
+      this.enemySprings.clear();
+    } else if (this.enemySprings.size > 0) {
+      const live = new Set(view.enemies.map((enemy) => enemy.uid));
+      for (const uid of this.enemySprings.keys()) {
+        if (!live.has(uid)) this.enemySprings.delete(uid);
+      }
+    }
+  }
+
   resize(width: number, height: number, dpr: number): void {
     if (width <= 0 || height <= 0) return;
     this.width = width;
@@ -1702,6 +1751,7 @@ export class CombatRenderer {
 
   render(view: GameView): void {
     if (this.width <= 0 || this.height <= 0) return;
+    this.syncSecondaryLifecycle(view);
     const { ctx, width, height } = this;
     // World-px lane scale: 330 world px fill the canvas height. Rig height H = 100
     // units is drawn at 100 world px, so spec reach values (60-95 px) match the
@@ -1972,15 +2022,27 @@ export class CombatRenderer {
     } else {
       pose = stancePose;
     }
+    // Current attack progress (auto attack or tap strike) feeds the weapon animation.
+    const tapProgress = !hero.attack && hero.tapAnim > 0 ? clamp01(1 - hero.tapAnim / hero.tapDuration) : null;
+    const strikeProgress = hero.attack ? hero.attack.progress : tapProgress;
     if (hero.flinch > 0) pose = applyFlinch(pose, hero.flinch);
+    // Secondary springs run on the sampled pose and add their offsets only at
+    // the final angle stage, before forward kinematics.
+    const secondary = updateSecondaryMotion(this.heroSprings, {
+      time: view.time,
+      pose,
+      paused: hero.hitstop > 0,
+      hitJitter: hero.hitJitter,
+      strike: activeStrike,
+      progress: strikeProgress,
+      weaponStrike: activeWeaponStrike,
+      lungeRig: 0,
+    });
+    pose = withSecondaryOffsets(pose, secondary);
     if (hero.hitJitter > 0) {
       pose = applyHitJitter(pose, view.time, 0.7, hero.hitJitter, hero.hitJitterDuration);
     }
     const rig = computeRig(pose);
-
-    // Current attack progress (auto attack or tap strike) feeds the weapon animation.
-    const tapProgress = !hero.attack && hero.tapAnim > 0 ? clamp01(1 - hero.tapAnim / hero.tapDuration) : null;
-    const strikeProgress = hero.attack ? hero.attack.progress : tapProgress;
 
     // Dojo Chi Aura behind the hero (escalates with Dan rank).
     this.drawChiAura(view, heroX, groundY, rigScale, rig);
@@ -1992,6 +2054,7 @@ export class CombatRenderer {
       facing: 1,
       colors: { ...HERO_COLORS, accent: style.accent },
       weapon,
+      weaponTilt: secondary.weaponTilt,
       weaponAnim: { time: view.time, progress: strikeProgress, strike: activeStrike, trailColor: activeStrike?.trailColor || style.trailColor },
       time: view.time,
     });
@@ -2569,6 +2632,11 @@ export class CombatRenderer {
     // During the telegraph the boss freezes in its exaggerated windup pose.
     const telegraphing = Boolean(bossArch && view.boss?.telegraph && view.enemy?.uid === enemy.uid);
     const attack = !bossArch && !enemy.dying && enemy.stunned <= 0 ? enemy.attack : null;
+    const activeStrike = attack ? attack.strike : telegraphing && bossArch ? bossArch.heavy : null;
+    const strikeProgress = attack ? attack.progress : telegraphing && bossArch ? bossArch.heavy.windupEnd : null;
+    const lunge = attack ? enemyAttackLunge(attack.strike, attack.progress) : 0;
+    const enemyRigScale = rigScale * enemy.scale;
+    const lungeRig = !enemy.dying && enemyRigScale > 0 ? (lunge * laneScale) / enemyRigScale : 0;
     let pose: JointPose;
     if (enemy.dying) {
       pose = knockedPose;
@@ -2586,6 +2654,26 @@ export class CombatRenderer {
     if (!enemy.dying && enemy.hitFlash > 0.05) {
       pose = applyFlinch(pose, Math.min(1, enemy.hitFlash * 0.55));
     }
+    let weaponTilt = 0;
+    if (!enemy.dying) {
+      let springState = this.enemySprings.get(enemy.uid);
+      if (!springState) {
+        springState = createSecondaryMotionState();
+        this.enemySprings.set(enemy.uid, springState);
+      }
+      const secondary = updateSecondaryMotion(springState, {
+        time: view.time,
+        pose,
+        paused: enemy.hitstop > 0,
+        hitJitter: enemy.hitJitter,
+        strike: activeStrike,
+        progress: strikeProgress,
+        weaponStrike: null,
+        lungeRig,
+      });
+      pose = withSecondaryOffsets(pose, secondary);
+      weaponTilt = secondary.weaponTilt;
+    }
     if (!enemy.dying && enemy.hitJitter > 0) {
       pose = applyHitJitter(pose, view.time, enemy.uid * 0.31 + 1.3, enemy.hitJitter, enemy.hitJitterDuration);
     }
@@ -2598,9 +2686,7 @@ export class CombatRenderer {
     const near = mixHex(baseNear, '#ffffff', flash * 0.85);
     const far = mixHex(shade(baseFar, 0.8), '#ffffff', flash * 0.75);
     const head = mixHex(baseHead, '#ffffff', flash * 0.85);
-    const lunge = attack ? enemyAttackLunge(attack.strike, attack.progress) : 0;
     const screenX = heroX + (enemy.distance - lunge) * laneScale;
-    const enemyRigScale = rigScale * enemy.scale;
 
     this.drawFigure(rig, {
       x: screenX,
@@ -2610,6 +2696,7 @@ export class CombatRenderer {
       colors: { near, far, head, accent },
       enemyWeapon: bossArch ? 'none' : archetype.weapon,
       boss: enemy.boss,
+      weaponTilt,
       strokeMult: bossArch ? BOSS_STROKE_MULT : archetype.strokeMult,
       glow: enemy.dying ? undefined : bossArch ? bossArch.glow : archetype.glow,
       time: view.time,
@@ -2768,11 +2855,20 @@ export class CombatRenderer {
     drawHeadband(ctx, rig, colors.accent, opts.time, opts.boss ? 1.9 : 1);
     ctx.restore();
 
-    if (opts.weapon) drawWeaponArt(ctx, opts.weapon, rig, opts.weaponAnim);
+    const weaponTilt = opts.weaponTilt ?? 0;
+    if (opts.weapon) drawWeaponArt(ctx, opts.weapon, rig, opts.weaponAnim, weaponTilt);
     if (opts.boss) {
-      drawBossGear(ctx, rig, opts.boss, opts.time);
+      const tiltedRig =
+        weaponTilt === 0
+          ? rig
+          : {
+              ...rig,
+              forearmFrontAngle: rig.forearmFrontAngle + weaponTilt,
+              forearmBackAngle: rig.forearmBackAngle + weaponTilt,
+            };
+      drawBossGear(ctx, tiltedRig, opts.boss, opts.time);
     } else if (opts.enemyWeapon && opts.enemyWeapon !== 'none') {
-      drawEnemyWeapon(ctx, rig, opts.enemyWeapon, colors.near, colors.accent);
+      drawEnemyWeapon(ctx, rig, opts.enemyWeapon, colors.near, colors.accent, weaponTilt);
     }
 
     ctx.restore();
